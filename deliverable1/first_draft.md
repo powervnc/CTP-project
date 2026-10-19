@@ -21,11 +21,7 @@ For this, routes have to be picked accordingly.
 This application can help the public transport companies optimize routes via rerouting existing routes or adding new routes, or via dynamic routing.
 
 ### Data sources
-Resources acquired from the Tranzy.ai APIs:
-
-Static data: Public transport routes, stops, timetables.
-
-Streaming data: Current location of public transport vehicles, speed (maybe other data as well, idk).
+-
 
 ### Diagram 
 -
