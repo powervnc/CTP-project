@@ -17,8 +17,9 @@ This application helps people find out if public transport is going to be late (
 - preliminary.png
 
 ### Team Composition and Responsabilities
+- Developers: Lőrincz Adrien-Jenő, Marina Maria-Emiliana, Papp Gellért-Szabolcs 
 - First we need to understand the batch and ingestion layers:
-  - One preson creates the Data ingestion layer, two other people handle the acquiring and storing of historical data in the batch storage layer
+  - One preson creates the Data ingestion layer (Emiliana), two other people handle the acquiring (Adrien) and storing (Gellért) of historical data in the batch storage layer
   - Once done, the team creates the outward facing interfaces for these layers
 - Continuation: in the following deliverables
 
