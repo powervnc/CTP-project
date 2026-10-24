@@ -6,26 +6,21 @@ This project aspires to analyze historical public transport data to find trends 
 ## Motivation and Impact
 (Only pick one motivation/impact pair)
 
-### Motivation 1 
+### Motivation 
 While public transport timetables are mostly reliable, there are times when they are not. 
 When time is of importance, people might want to have a better understanding of the expected arrival of public transport.
 
-### Impact 1
+### Impact 
 This application helps people find out if public transport is going to be late (or if it is going to arrive at all).
 
-### Motivation 2
-Public transit is best when people can get from point A to point B as fast as possible.
-For this, routes have to be picked accordingly. 
-
-### Impact 2
-This application can help the public transport companies optimize routes via rerouting existing routes or adding new routes, or via dynamic routing.
-
 ### Data sources
--
+- https://cluj-rt-feed.gtfs.ro 
 
 ### Diagram 
 -
 
 ### Team Composition and Responsabilities
--
+- First we need to understand the batch and ingestion layers.
+- One preson creates the Data ingestion layer, two other people handle the acquiring and storing of historical data in the batch storage layer
+- Once done, the team creates the outward facing interfaces for these layers
 

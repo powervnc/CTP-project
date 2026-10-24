@@ -1,0 +1,4 @@
+everything is a docker container, and orchestrate with compose
+
+data ingestion:
+batch data: get data by running a continous script
