@@ -14,7 +14,7 @@ When time is of importance, people might want to have a better understanding of 
 This application helps people find out if public transport is going to be late (or if it is going to arrive at all).
 
 ### Data sources
-- https://cluj-rt-feed.gtfs.ro 
+- https://cluj-rt-feed.gtfs.ro : Historical and current public transport data comes from this API.
 
 ### Diagram 
 -
@@ -23,4 +23,5 @@ This application helps people find out if public transport is going to be late (
 - First we need to understand the batch and ingestion layers.
 - One preson creates the Data ingestion layer, two other people handle the acquiring and storing of historical data in the batch storage layer
 - Once done, the team creates the outward facing interfaces for these layers
+- continuation in the following deliverables
 
