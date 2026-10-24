@@ -9,7 +9,7 @@ WORKDIR /app
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-install-project --no-dev
 
-COPY stream.py ./
+COPY config.py console.py parsers.py stream.py ./
 
 # Send Python output straight to `docker logs`
 ENV PYTHONUNBUFFERED=1
