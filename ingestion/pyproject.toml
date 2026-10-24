@@ -1,8 +1,8 @@
 [project]
 name = "cluj-gtfs-stream"
 version = "0.1.0"
-requires-python = ">=3.10"
+requires-python = ">=3.13,<3.14"
 dependencies = [
-    "requests",
-    "gtfs-realtime-bindings",
+    "requests==2.34.2",
+    "gtfs-realtime-bindings==3.0.0",
 ]
