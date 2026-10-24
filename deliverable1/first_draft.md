@@ -1,10 +1,7 @@
-# CommutoState
+# CTPDoneRight
 
 ## Statement
 This project aspires to analyze historical public transport data to find trends and apply them to the current state of it.
-
-## Motivation and Impact
-(Only pick one motivation/impact pair)
 
 ### Motivation 
 While public transport timetables are mostly reliable, there are times when they are not. 
@@ -17,11 +14,12 @@ This application helps people find out if public transport is going to be late (
 - https://cluj-rt-feed.gtfs.ro : Historical and current public transport data comes from this API.
 
 ### Diagram 
--
+- preliminary.png
 
 ### Team Composition and Responsabilities
-- First we need to understand the batch and ingestion layers.
-- One preson creates the Data ingestion layer, two other people handle the acquiring and storing of historical data in the batch storage layer
-- Once done, the team creates the outward facing interfaces for these layers
-- continuation in the following deliverables
+- First we need to understand the batch and ingestion layers:
+  - One preson creates the Data ingestion layer, two other people handle the acquiring and storing of historical data in the batch storage layer
+  - Once done, the team creates the outward facing interfaces for these layers
+- Continuation: in the following deliverables
+
 
