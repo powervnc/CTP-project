@@ -1,0 +1,11 @@
+services:
+  batch-storage:
+    build: batch_storage/
+    volumes:
+      - delta-data:/data
+
+volumes:
+  delta-data:
+
+networks:
+  spark-net:
