@@ -14,7 +14,8 @@ ENV DELTA_PACKAGE_VERSION=delta-spark_2.13:4.3.1
 ENV MAVEN_PROXY_URL=https://repo1.maven.org/maven2/
 
 # Writable application and uv directories
-RUN mkdir -p /opt/spark/work-dir \
+
+RUN mkdir -p /opt/spark/work-dir/data \
     /home/NBuser/.cache/uv \
     /home/NBuser/.venv \
     && chown -R NBuser:NBuser /opt/spark/work-dir /home/NBuser

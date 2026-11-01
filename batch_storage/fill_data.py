@@ -9,7 +9,7 @@ def main():
     
     spark = configure_spark_with_delta_pip(builder).getOrCreate()
     data = spark.range(0, 5)
-    data.write.format("delta").save("/tmp/delta-table")
+    data.write.format("delta").save("data/delta-table")
 
     while True:
         pass

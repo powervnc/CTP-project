@@ -2,7 +2,7 @@ services:
   batch-storage:
     build: batch_storage/
     volumes:
-      - delta-data:/data
+      - delta-data:/opt/spark/work-dir/data
 
 volumes:
   delta-data:
