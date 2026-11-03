@@ -3,6 +3,8 @@ services:
     build: batch_storage/
     volumes:
       - delta-data:/opt/spark/work-dir/data
+    ports:
+      - 8080:8080
 
 volumes:
   delta-data:

@@ -12,6 +12,7 @@ ENV SPARK_VERSION=4.1
 ENV DELTA_SPARK_VERSION=4.3.1
 ENV DELTA_PACKAGE_VERSION=delta-spark_2.13:4.3.1
 ENV MAVEN_PROXY_URL=https://repo1.maven.org/maven2/
+ENV PYTHONUNBUFFERED=1
 
 # Writable application and uv directories
 
@@ -28,6 +29,7 @@ USER NBuser
 ENV UV_CACHE_DIR=/home/NBuser/.cache/uv
 ENV UV_PROJECT_ENVIRONMENT=/home/NBuser/.venv
 RUN uv sync --no-dev
+# this should be above, but that would require a big download for me
 
 USER root
 COPY --chown=NBuser:NBuser initial_data.txt fill_data.py ./
