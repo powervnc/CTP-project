@@ -1,1 +1,22 @@
-Nothing
+# Deliverable 2
+
+- Refined architecture
+  - see diagram
+- Selected technologies and justification
+    - Ingestion layer:
+        - Kafka: Most used event log, integrations with other systems
+    - Batch layer:
+        - Delta lake + (Py)Spark
+            - Delta lake provides a *modern* and simplified storage layer, which has great support for Spark (PySpark)
+            - PySpark: Delta lake's preferred query engine, and the standard in general
+    - Real-time processing layer:
+        - Kafka streams: Lightweight consumer of the Kafka topics produced in other layers (Kafka goes in, Kafka out)
+    - Speed layer:
+        - Redis: Fast and simple key-value store. We may consider upgrading to a more complex solution (Cassandra) if required
+- Implementation plan:
+    - w8-9:
+        - Ingestion + Batch layer + Real-time + Speed layers connected and working prototype
+    - w11-12:
+        - Serving and visualization + backend tweaking
+- Project risks and mitigation
+    - Hopefully none
