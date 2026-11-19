@@ -17,3 +17,6 @@ KEY_FIELD: dict[str, str] = {
     "trip_updates": "vehicle_id",
     "service_alerts": "alert_id",
 }
+
+# output sink mode -> "kafka" for normal ingestion, otherwise the program uses the console to output the feed entities.
+SINK_MODE = "kafka"

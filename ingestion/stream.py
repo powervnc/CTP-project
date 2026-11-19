@@ -8,14 +8,16 @@ from typing import Protocol
 import requests
 from google.transit import gtfs_realtime_pb2
 
-from config import BASE, FEEDS, INTERVAL, KEY_FIELD
+from config import BASE, FEEDS, INTERVAL, KEY_FIELD, SINK_MODE
 from parsers import PARSERS, Record
 from console import PrintSink, load_static
-
+from kafka_sink import KafkaSink
 
 def fetch(name: str) -> gtfs_realtime_pb2.FeedMessage:
     msg = gtfs_realtime_pb2.FeedMessage()
-    msg.ParseFromString(requests.get(BASE + name, timeout=15).content)
+    response = requests.get(BASE + name, timeout=15)
+    response.raise_for_status()
+    msg.ParseFromString(response.content)
     return msg
 
 
@@ -26,32 +28,40 @@ class Sink(Protocol):
         """Called after the last record of each feed poll."""
 
 
-def main(sink: Sink | None = None) -> None:
-    sink = sink or PrintSink(load_static())
+def main(sink: Sink) -> None:
     next_poll = time.monotonic()
-    while True:
-        for feed, topic in FEEDS.items():
-            try:
-                msg = fetch(feed)
-            except Exception as ex:
-                print(f"[{feed}] error: {ex}")
-                continue
-            ingested_at = round(time.time(), 3)  # when we received it, as opposed to when the feed says it was generated
-            # The feed header timestamp is optional in GTFS-RT; without it, fall back to our own clock
-            feed_ts = msg.header.timestamp if msg.header.HasField("timestamp") else int(ingested_at)
-            print(f"\n=== {feed} @ {time.strftime('%H:%M:%S', time.gmtime(feed_ts))} UTC: {len(msg.entity)} entities")
-            for e in msg.entity:
-                record = {**PARSERS[feed](e, feed_ts), "ingested_at": ingested_at}
-                sink.send(topic, record[KEY_FIELD[topic]], record)
-            sink.flush()
+    try:
+        while True:
+            for feed, topic in FEEDS.items():
+                try:
+                    msg = fetch(feed)
+                except Exception as ex:
+                    print(f"[{feed}] error: {ex}")
+                    continue
+                ingested_at = round(time.time(), 3)  # when we received it, as opposed to when the feed says it was generated
+                # The feed header timestamp is optional in GTFS-RT; without it, fall back to our own clock
+                feed_ts = msg.header.timestamp if msg.header.HasField("timestamp") else int(ingested_at)
+                print(f"\n=== {feed} @ {time.strftime('%H:%M:%S', time.gmtime(feed_ts))} UTC: {len(msg.entity)} entities")
+                for e in msg.entity:
+                    record = {**PARSERS[feed](e, feed_ts), "ingested_at": ingested_at}
+                    sink.send(topic, record[KEY_FIELD[topic]], record)
+                sink.flush()
 
-        next_poll += INTERVAL
-        delay = next_poll - time.monotonic()
-        if delay > 0:
-            time.sleep(delay)
-        else:  # a poll overran the whole interval: don't try to catch up with a burst of polls
-            next_poll = time.monotonic()
+            next_poll += INTERVAL
+            delay = next_poll - time.monotonic()
+            if delay > 0:
+                time.sleep(delay)
+            else:  # a poll overran the whole interval: don't try to catch up with a burst of polls
+                next_poll = time.monotonic()
+    finally:
+        close = getattr(sink, "close", None)
+        if callable(close):
+            close()
 
 
 if __name__ == '__main__':
-    main()
+    if SINK_MODE == "kafka":
+        sink = KafkaSink()
+    else:
+        sink = PrintSink(load_static())''
+    main(sink)
