@@ -3,6 +3,7 @@
 Step 1 (skeleton): subscribe to vehicle positions and trip updates and print one line per record.
 Step 2: add each stop's scheduled arrival and delay to trip updates, using the static timetable.
     Why? Because CTP Cluj does not fill the 'delay' field in the feed...
+    The enriched trip updates are published to the `trip_delays` topic.
 """
 import os
 from collections import Counter
@@ -74,7 +75,9 @@ def main() -> None:
         tz = load_timezone(z)
     trip_updates = app.dataframe(app.topic('trip_updates', key_deserializer='str'))
     trip_updates = trip_updates.apply(partial(with_delays, timetable, tz))
-    _ = trip_updates.update(show_trip_update)
+    trip_updates = trip_updates.update(show_trip_update)
+    # Publish the enriched records for the next layers; the message key (vehicle_id) is kept
+    _ = trip_updates.to_topic(app.topic('trip_delays', key_serializer='str', value_serializer='json'))
 
     app.run()  # runs every dataframe registered above
 
