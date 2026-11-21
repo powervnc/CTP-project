@@ -1,0 +1,2 @@
+# Quix Streams local state store (RocksDB), rebuilt from Kafka changelog topics
+state/
