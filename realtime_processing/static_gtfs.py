@@ -38,6 +38,9 @@ class Trip:
     direction: int  # 0 or 1
     service: str  # which days it runs: a calendar.txt service_id, e.g. 'S'
     stops: dict[int, StopTime] = field(default_factory=dict)  # by stop sequence
+    # Frequency-based trips (frequencies.txt) run "a bus every N seconds": their stop times are only a
+    # template for one run, not a schedule, so they have no delay.
+    headway_secs: int | None = None
 
     @property
     def departs(self) -> str | None:
@@ -46,12 +49,28 @@ class Trip:
 
     def __str__(self) -> str:
         service = SERVICE_DAYS.get(self.service, self.service)
-        header = f'{self.trip_id}: line {self.line} → {self.headsign}, {service}, departs {self.departs}'
+        when = f'every {self.headway_secs // 60} min' if self.headway_secs else f'departs {self.departs}'
+        header = f'{self.trip_id}: line {self.line} → {self.headsign}, {service}, {when}'
         return '\n'.join([header] + [f'  {stop}' for _, stop in sorted(self.stops.items())])
 
 
 # trip_id -> Trip
 Timetable = dict[str, Trip]
+
+
+def match_trip(timetable: Timetable, trip_id: str) -> tuple[Trip | None, str]:
+    """Find the timetable trip for a realtime trip id, and say how it was matched:
+
+    'exact'     - the id is in the timetable
+    'frequency' - a headway-based trip: found, but it has no fixed times to compare against
+    'none'      - not in the timetable; a rising share of these means the timetable changed since we loaded it
+    """
+    trip = timetable.get(trip_id)
+    if trip is None:
+        return None, 'none'
+    if trip.headway_secs is not None:
+        return trip, 'frequency'
+    return trip, 'exact'
 
 
 def load_timetable(z: zipfile.ZipFile) -> Timetable:
@@ -64,6 +83,9 @@ def load_timetable(z: zipfile.ZipFile) -> Timetable:
     for r in read_csv(z, 'stop_times.txt'):
         stop = StopTime(int(r['stop_sequence']), r['stop_id'], r['arrival_time'])
         timetable[r['trip_id']].stops[stop.sequence] = stop
+    if 'frequencies.txt' in z.namelist():  # optional in GTFS
+        for r in read_csv(z, 'frequencies.txt'):
+            timetable[r['trip_id']].headway_secs = int(r['headway_secs'])
     return timetable
 
 
