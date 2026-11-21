@@ -53,6 +53,8 @@ services:
         condition: service_healthy
     environment:
       KAFKA_BOOTSTRAP_SERVERS: broker:19092
+      STALE_AFTER_S: 300  # a vehicle position reported longer ago than this counts as stale
+      MOVING_MIN_KMH: 3  # slower than this counts as stopped
 
 volumes:
   kafka_data:  # broker
