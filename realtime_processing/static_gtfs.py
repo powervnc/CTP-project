@@ -89,6 +89,11 @@ def load_timetable(z: zipfile.ZipFile) -> Timetable:
     return timetable
 
 
+def load_stop_names(z: zipfile.ZipFile) -> dict[str, str]:
+    """stop_id -> stop name (stops.txt)."""
+    return {r['stop_id']: r['stop_name'] for r in read_csv(z, 'stops.txt')}
+
+
 def load_timezone(z: zipfile.ZipFile) -> ZoneInfo:
     """The agency's timezone (agency.txt): timetable times are local wall-clock times in it."""
     return ZoneInfo(next(read_csv(z, 'agency.txt'))['agency_timezone'])

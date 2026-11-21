@@ -26,6 +26,10 @@ FILES = {
         '183_0_S_freq,08:03:00,08:03:00,224,1\n'
     ),
     'frequencies.txt': 'trip_id,start_time,end_time,headway_secs,exact_times\n183_0_S_freq,08:00:00,23:30:00,3600,0\n',
+    'stops.txt': (
+        'stop_id,stop_name\n'
+        '70,Polus Center\n211,Peana\n10,P-ța M. Viteazul\n11,Memorandumului\n742,Aeroport Terminal\n224,Central\n'
+    ),
 }
 
 
