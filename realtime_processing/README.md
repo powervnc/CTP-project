@@ -102,3 +102,9 @@ erDiagram
     int exact_times "0 = approximate"
   }
 ```
+
+## Tests
+
+```bash
+uv run python -m unittest discover -s tests
+```
