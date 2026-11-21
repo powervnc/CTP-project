@@ -2,14 +2,18 @@
 
 The realtime feed only predicts when buses will arrive; comparing that with this timetable tells us the delay.
 """
-import csv
 import io
 import sys
 import urllib.request
 import zipfile
 from dataclasses import dataclass, field
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from gtfs_helpers import parse_gtfs_time, read_csv, service_day_origin
 
 SERVICE_DAYS = {'LV': 'Mon-Fri', 'S': 'Saturday', 'D': 'Sunday'}  # service_id codes
+GTFS_URL = 'https://external.gtfs.ro/cluj/CLUJ.zip'
 
 
 @dataclass(frozen=True, slots=True)
@@ -17,6 +21,10 @@ class StopTime:
     sequence: int  # position of the stop within the trip, from 0
     stop_id: str
     arrival: str  # scheduled 'HH:MM:SS'; can go past 24:00:00 for trips running after midnight
+
+    def scheduled_at(self, start_date: str, tz: ZoneInfo) -> int:
+        """Scheduled arrival as Unix time, for the trip running on service day start_date ('YYYYMMDD') in tz."""
+        return service_day_origin(start_date, tz) + parse_gtfs_time(self.arrival)
 
     def __str__(self) -> str:
         return f'#{self.sequence:<2}  stop {self.stop_id:<4}  {self.arrival}'
@@ -48,30 +56,40 @@ class Trip:
 Timetable = dict[str, Trip]
 
 
-def load_timetable(url: str = 'https://external.gtfs.ro/cluj/CLUJ.zip') -> Timetable:
-    """Download the static GTFS zip into memory and build every trip with its scheduled stops."""
-    with urllib.request.urlopen(url, timeout=60) as response:
-        z = zipfile.ZipFile(io.BytesIO(response.read()))
-
-    def rows(name: str) -> csv.DictReader:
-        return csv.DictReader(io.TextIOWrapper(z.open(name), 'utf-8-sig'))
-
-    route_id_to_route_short_name = {r['route_id']: r['route_short_name'] for r in rows('routes.txt')}
+def load_timetable(z: zipfile.ZipFile) -> Timetable:
+    """Build every trip with its scheduled stops from a static GTFS zip."""
+    route_id_to_route_short_name = {r['route_id']: r['route_short_name'] for r in read_csv(z, 'routes.txt')}
     timetable: Timetable = {}
-    for r in rows('trips.txt'):
+    for r in read_csv(z, 'trips.txt'):
         timetable[r['trip_id']] = Trip(r['trip_id'], r['route_id'], route_id_to_route_short_name[r['route_id']],
                                        r['trip_headsign'], int(r['direction_id']), r['service_id'])
-    for r in rows('stop_times.txt'):
+    for r in read_csv(z, 'stop_times.txt'):
         stop = StopTime(int(r['stop_sequence']), r['stop_id'], r['arrival_time'])
         timetable[r['trip_id']].stops[stop.sequence] = stop
     return timetable
 
 
+def load_timezone(z: zipfile.ZipFile) -> ZoneInfo:
+    """The agency's timezone (agency.txt): timetable times are local wall-clock times in it."""
+    return ZoneInfo(next(read_csv(z, 'agency.txt'))['agency_timezone'])
+
+
 def main():
-    timetable = load_timetable()
-    print(f'{len(timetable)} trips in the timetable')
+    with urllib.request.urlopen(GTFS_URL, timeout=60) as response:
+        with zipfile.ZipFile(io.BytesIO(response.read())) as z:
+            timetable = load_timetable(z)
+            tz = load_timezone(z)
+
+    print(f'{len(timetable)} trips in the timetable, times in {tz}')
     trip_id = sys.argv[1] if len(sys.argv) > 1 else next(iter(timetable))
-    print(timetable[trip_id])
+    start_date = sys.argv[2] if len(sys.argv) > 2 else datetime.now(tz).strftime('%Y%m%d')
+    trip = timetable[trip_id]
+    print(trip)
+
+    print(f'\nscheduled as Unix time, service day {start_date}:')
+    for _, stop in sorted(trip.stops.items()):
+        unix = stop.scheduled_at(start_date, tz)
+        print(f'  {stop}  →  {unix}  = {datetime.fromtimestamp(unix, tz):%Y-%m-%d %H:%M:%S %Z}')
 
 
 if __name__ == '__main__':
