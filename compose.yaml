@@ -45,7 +45,9 @@ services:
     ports:
       - 8080:8080
 
-  # Real-time processing layer: trip_updates + static timetable -> trip_delays
+  # Real-time processing layer:
+  #   trip_updates + static timetable -> trip_delays
+  #   vehicle_positions + static timetable -> vehicle_states
   realtime-processing:
     build: realtime_processing/
     depends_on:

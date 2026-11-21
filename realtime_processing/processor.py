@@ -3,6 +3,7 @@
 Step 1 (skeleton): subscribe to vehicle positions and trip updates and print one line per record.
 Step 2: add derived fields to vehicle positions: speed in km/h, how old the position is, moving or stopped,
     and the line name, destination and stop name from the static GTFS.
+    The enriched positions are published to the `vehicle_states` topic.
 Step 3: add each stop's scheduled arrival and delay to trip updates, using the static timetable.
     Why? Because CTP Cluj does not fill the 'delay' field in the feed...
     The enriched trip updates are published to the `trip_delays` topic.
@@ -111,7 +112,9 @@ def main() -> None:
     positions = app.dataframe(app.topic('vehicle_positions', key_deserializer='str'))
     positions = positions.apply(with_vehicle_state)
     positions = positions.apply(partial(with_names, timetable, stop_names))
-    _ = positions.update(show_position)
+    positions = positions.update(show_position)
+    # Publish the enriched positions for the next layers; the message key (vehicle_id) is kept
+    _ = positions.to_topic(app.topic('vehicle_states', key_serializer='str', value_serializer='json'))
 
     trip_updates = app.dataframe(app.topic('trip_updates', key_deserializer='str'))
     trip_updates = trip_updates.apply(partial(with_delays, timetable, tz))
