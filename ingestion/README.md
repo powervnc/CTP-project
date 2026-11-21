@@ -1,17 +1,16 @@
 # Ingestion layer
 
 Polls the Cluj public transport GTFS-Realtime feeds (vehicle positions, trip updates, service alerts) every
-10 seconds, turns each entity into a plain JSON-serialisable record and hands it to a sink.
-The default sink prints a table per feed to the console, with route, headsign and stop names looked up
-from the [static GTFS](https://external.gtfs.ro/cluj/CLUJ.zip).
+10 seconds, turns each entity into a plain JSON-serialisable record and hands it to a single (console or kafka sink).
+The console sink can print route, headsign and stop names looked up from the
+[static GTFS](https://external.gtfs.ro/cluj/CLUJ.zip).
 
 ## How to run
 
 ### With Docker
 
 ```bash
-docker build -t ctp-ingestion .
-docker run --rm ctp-ingestion
+docker compose up --build
 ```
 
 Stop with `Ctrl+C`.
@@ -21,8 +20,10 @@ Stop with `Ctrl+C`.
 Install the `uv` package manager (Python 3.13 is fetched automatically).
 
 ```bash
+docker compose up broker
 uv run stream.py
 ```
+The first command starts Kafka on `localhost:9092`; run the second command in another terminal.
 
 ## Code layout
 

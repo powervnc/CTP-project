@@ -63,5 +63,5 @@ if __name__ == '__main__':
     if SINK_MODE == "kafka":
         sink = KafkaSink()
     else:
-        sink = PrintSink(load_static())''
+        sink = PrintSink(load_static())
     main(sink)
