@@ -1,9 +1,16 @@
 """Small GTFS utilities: reading files from the static zip and turning timetable times into Unix time."""
 import csv
 import io
+import urllib.request
 import zipfile
 from datetime import datetime
 from zoneinfo import ZoneInfo
+
+
+def download_gtfs(url: str) -> zipfile.ZipFile:
+    """Download a static GTFS zip into memory. Use it as context manager."""
+    with urllib.request.urlopen(url, timeout=60) as response:
+        return zipfile.ZipFile(io.BytesIO(response.read()))
 
 
 def read_csv(z: zipfile.ZipFile, name: str) -> csv.DictReader:

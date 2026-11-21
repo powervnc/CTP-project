@@ -2,15 +2,13 @@
 
 The realtime feed only predicts when buses will arrive; comparing that with this timetable tells us the delay.
 """
-import io
 import sys
-import urllib.request
 import zipfile
 from dataclasses import dataclass, field
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from gtfs_helpers import parse_gtfs_time, read_csv, service_day_origin
+from gtfs_helpers import download_gtfs, parse_gtfs_time, read_csv, service_day_origin
 
 SERVICE_DAYS = {'LV': 'Mon-Fri', 'S': 'Saturday', 'D': 'Sunday'}  # service_id codes
 GTFS_URL = 'https://external.gtfs.ro/cluj/CLUJ.zip'
@@ -75,10 +73,9 @@ def load_timezone(z: zipfile.ZipFile) -> ZoneInfo:
 
 
 def main():
-    with urllib.request.urlopen(GTFS_URL, timeout=60) as response:
-        with zipfile.ZipFile(io.BytesIO(response.read())) as z:
-            timetable = load_timetable(z)
-            tz = load_timezone(z)
+    with download_gtfs(GTFS_URL) as z:
+        timetable = load_timetable(z)
+        tz = load_timezone(z)
 
     print(f'{len(timetable)} trips in the timetable, times in {tz}')
     trip_id = sys.argv[1] if len(sys.argv) > 1 else next(iter(timetable))
