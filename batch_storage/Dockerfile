@@ -32,7 +32,7 @@ RUN uv sync --no-dev
 # this should be above, but that would require a big download for me
 
 USER root
-COPY --chown=NBuser:NBuser initial_data.txt fill_data.py ./
+COPY --chown=NBuser:NBuser fill_data.py ./
 
 USER NBuser
 ENTRYPOINT ["uv"]

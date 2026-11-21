@@ -1,10 +1,44 @@
-from datetime import datetime
 from delta import *
 import pyspark.sql
-from pyspark.sql.types import DatetimeType, FloatType, ShortType, StructType, StructField, StringType, IntegerType, DoubleType, BooleanType
-import socket
-from _socket import SO_REUSEADDR, SOL_SOCKET
+from pyspark.sql.types import FloatType, ShortType, StructType, StructField, StringType, IntegerType, LongType, DoubleType, BooleanType, ByteType
+from kafka import KafkaConsumer
+import json
 import os
+import threading
+
+
+def write_trip_updates(spark, trip_update_consumer, trip_update_schema, trip_update_path):
+    for msg in trip_update_consumer: 
+        print("Hi")
+        content = msg.value
+        df = spark.createDataFrame(((
+            int(content["route_id"]),
+            int(content["vehicle_id"]),
+            int(content["stops"][0]["stop_id"]),
+            int(content["stops"][0]["arrival_time"]),
+            int(len(content["stops"])),
+            int(content["ts"])
+        ),), trip_update_schema)
+        df.write.format("delta").mode("append").save(trip_update_path)
+
+
+def write_vehicle_positions(spark, vehicle_position_consumer, vehicle_position_schema, vehicle_position_path):
+    for msg in vehicle_position_consumer:
+        print("hi")
+        content = msg.value
+        df = spark.createDataFrame(((
+            int(content["route_id"]),
+            int(content["vehicle_id"]),
+            int(content["stop_id"]),
+            content["status"] == "STOPPED_AT",
+            float(content["lat"]),
+            float(content["lon"]),
+            float(content["bearing"]),
+            int(float(content["speed_ms"])),
+            int(content["ts"])
+        ),), vehicle_position_schema)
+        df.write.format("delta").mode("append").save(vehicle_position_path)
+
 
 def parseData(buf):
     data_to_write = []
@@ -29,30 +63,30 @@ def parseData(buf):
     print(f"writing {data_to_write if len(data_to_write) != 0 else "nothing"}")
     return data_to_write, buf[0] == 'P'
 
+
 def main():
-    position_path = "data/position"
-    postition_schema = StructType([
-        StructField("line", StringType(), nullable=False),
-        StructField("headsign", StringType(), nullable=True),
-        StructField("bus", IntegerType(), nullable=False),
+    vehicle_position_path = "data/position"
+    vehicle_position_schema = StructType([
+        StructField("route_id", ShortType(), nullable=False),
+        StructField("vehicle_id", ShortType(), nullable=False),
+        StructField("stop_id", ShortType(), nullable=False),
         StructField("is_stopped", BooleanType(), nullable=False),
         StructField("stop", StringType(), nullable=False),
         StructField("latitude", DoubleType(), nullable=False),
         StructField("longitude", DoubleType(), nullable=False),
+        StructField("bearing", DoubleType(), nullable=False),
         StructField("velocity", ShortType(), nullable=False),
-        StructField("time_since_start", IntegerType(), nullable=False),
-        StructField("timestamp", FloatType(), nullable=False),
+        StructField("timestamp", LongType(), nullable=False),
     ])
     
     trip_update_path = "data/trip_update"
     trip_update_schema = StructType([
-        StructField("line", StringType(), nullable=False),
-        StructField("headsign", StringType(), nullable=True),
-        StructField("bus", IntegerType(), nullable=False),
-        StructField("next_stop", StringType(), nullable=False),
-        StructField("eta", FloatType(), nullable=False),
-        StructField("stops_left", ShortType(), nullable=False),
-        StructField("timestamp", FloatType(), nullable=False),
+        StructField("route_id", ShortType(), nullable=False),
+        StructField("vehicle_id", ShortType(), nullable=False),
+        StructField("next_stop_id", ShortType(), nullable=False),
+        StructField("eta", LongType(), nullable=False),
+        StructField("stops_left", ByteType(), nullable=False),
+        StructField("timestamp", LongType(), nullable=False),
     ])
     print("Starting server")
 
@@ -61,28 +95,28 @@ def main():
         .config("spark.sql.catalog.spark_catalog", "org.apache.spark.sql.delta.catalog.DeltaCatalog")
     spark = configure_spark_with_delta_pip(builder).getOrCreate()
 
-    if not os.path.isdir(position_path):
-        spark.createDataFrame([], postition_schema).write.format("delta").save(position_path)
+    if not os.path.isdir(vehicle_position_path):
+        spark.createDataFrame([], vehicle_position_schema).write.format("delta").save(vehicle_position_path)
     if not os.path.isdir(trip_update_path):
         spark.createDataFrame([], trip_update_schema).write.format("delta").save(trip_update_path)
 
-    print("Started server")
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s_sock:
-        s_sock.setsockopt(SOL_SOCKET, SO_REUSEADDR, 1)
-        s_sock.bind((socket.gethostname(), 8080))
-        s_sock.listen()
-        print(f"Started server at {socket.gethostname()}:8080")
-        while True:
-            (c_sock, address) = s_sock.accept()
-            print(f"Client connected from address: {address}")
-            with c_sock:
-                data = c_sock.recv(1 << 20).decode()
-                print(f"Received message of size: {len(data)}")
-                result, is_position = parseData(data)
-                df = spark.createDataFrame(result, postition_schema if is_position else trip_update_schema)
-                df.write.format("delta").mode("append").save(position_path if is_position else trip_update_path)
-
-
+    bootstrap_servers = os.environ.get("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092") 
+    trip_update_consumer = KafkaConsumer(
+        "trip_updates", 
+        bootstrap_servers=bootstrap_servers,
+        group_id="group", 
+        value_deserializer=lambda msg: json.loads(msg.decode("utf-8"))
+    ) 
+    vehicle_position_consumer = KafkaConsumer(
+        "vehicle_positions", 
+        bootstrap_servers=bootstrap_servers,
+        group_id="group", 
+        value_deserializer=lambda msg: json.loads(msg.decode("utf-8"))
+    )
+ 
+    t = threading.Thread(target=write_trip_updates, args=(spark, trip_update_consumer, trip_update_schema, trip_update_path))
+    t.start()
+    write_vehicle_positions(spark, vehicle_position_consumer, vehicle_position_schema, vehicle_position_path)           
 
 if __name__ == '__main__':
     main()
