@@ -1,5 +1,25 @@
 # Realtime Processing
 
+Consumes `trip_updates` and `vehicle_positions` from Kafka, adds scheduled arrival times and delays from the
+static GTFS timetable, and publishes the result to `trip_delays`.
+
+## How to run
+
+### With Docker
+
+From the repository root (Kafka and ingestion start with it):
+
+```bash
+docker compose up --build broker ingestion realtime-processing
+```
+
+### Locally
+
+```bash
+docker compose up broker ingestion                                   # from the repository root
+KAFKA_BOOTSTRAP_SERVERS=localhost:9092 uv run processor.py           # from this folder
+```
+
 ## GTFS Data Model
 The GTFS data model is a relational database schema that describes public transportation systems.
 The following diagram illustrates the relationships between the main entities in the GTFS data model:
