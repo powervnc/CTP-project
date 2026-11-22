@@ -9,8 +9,10 @@ The console sink can print route, headsign and stop names looked up from the
 
 ### With Docker
 
+The services are defined in the repository root's `compose.yaml`. From the repository root:
+
 ```bash
-docker compose up --build
+docker compose up --build broker ingestion
 ```
 
 Stop with `Ctrl+C`.
@@ -20,8 +22,8 @@ Stop with `Ctrl+C`.
 Install the `uv` package manager (Python 3.13 is fetched automatically).
 
 ```bash
-docker compose up broker
-uv run stream.py
+docker compose up broker  # from the repository root
+uv run stream.py          # from this folder
 ```
 The first command starts Kafka on `localhost:9092`; run the second command in another terminal.
 

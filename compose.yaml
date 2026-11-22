@@ -1,4 +1,5 @@
 services:
+  # Messaging: Kafka, the event log every layer reads from or writes to
   broker:
     image: apache/kafka:3.9.1
     hostname: broker
@@ -27,6 +28,7 @@ services:
       timeout: 10s
       retries: 6
 
+  # Ingestion layer: GTFS-Realtime feeds -> Kafka (vehicle_positions, trip_updates, service_alerts)
   ingestion:
     build: ingestion/
     depends_on:
@@ -35,6 +37,7 @@ services:
     environment:
       KAFKA_BOOTSTRAP_SERVERS: broker:19092
 
+  # Batch layer: historical data in Delta Lake
   batch-storage:
     build: batch_storage/
     volumes:
@@ -47,9 +50,22 @@ services:
     ports:
       - 8080:8080
 
+  # Real-time processing layer:
+  #   trip_updates + static timetable -> trip_delays
+  #   vehicle_positions + static timetable -> vehicle_states
+  realtime-processing:
+    build: realtime_processing/
+    depends_on:
+      broker:
+        condition: service_healthy
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: broker:19092
+      STALE_AFTER_S: 300  # a vehicle position reported longer ago than this counts as stale
+      MOVING_MIN_KMH: 3  # slower than this counts as stopped
+
 volumes:
-  delta-data:
-  kafka_data:
+  kafka_data:  # broker
+  delta-data:  # batch-storage
 
 networks:
   spark-net:
