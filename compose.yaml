@@ -42,6 +42,11 @@ services:
     build: batch_storage/
     volumes:
       - delta-data:/opt/spark/work-dir/data
+    depends_on:
+      broker:
+        condition: service_healthy
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: broker:19092
     ports:
       - 8080:8080
 
@@ -64,3 +69,4 @@ volumes:
 
 networks:
   spark-net:
+
