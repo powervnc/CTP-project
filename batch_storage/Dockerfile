@@ -31,6 +31,10 @@ ENV UV_PROJECT_ENVIRONMENT=/home/NBuser/.venv
 RUN uv sync --no-dev
 # this should be above, but that would require a big download for me
 
+# Download Delta Lake's Java dependencies (.jar files from Maven Central) into the image's cache at build time.
+# Otherwise, configure_spark_with_delta_pip() downlodas them on every Spark start
+RUN uv run --no-sync python -c "import pyspark; from delta import configure_spark_with_delta_pip; configure_spark_with_delta_pip(pyspark.sql.SparkSession.builder).getOrCreate().stop()"
+
 USER root
 COPY --chown=NBuser:NBuser initial_data.txt fill_data.py ./
 

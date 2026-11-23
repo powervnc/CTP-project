@@ -1,0 +1,130 @@
+"""Real-time processing: consume the ingestion topics from Kafka with Quix Streams.
+
+Step 1 (skeleton): subscribe to vehicle positions and trip updates and print one line per record.
+Step 2: add derived fields to vehicle positions: speed in km/h, how old the position is, moving or stopped,
+    and the line name, destination and stop name from the static GTFS.
+    The enriched positions are published to the `vehicle_states` topic.
+Step 3: add each stop's scheduled arrival and delay to trip updates, using the static timetable.
+    Why? Because CTP Cluj does not fill the 'delay' field in the feed...
+    The enriched trip updates are published to the `trip_delays` topic.
+"""
+import os
+from collections import Counter
+from functools import partial
+from zoneinfo import ZoneInfo
+
+from quixstreams import Application
+
+from gtfs_helpers import download_gtfs
+from static_gtfs import GTFS_URL, Timetable, load_stop_names, load_timetable, load_timezone, match_trip
+
+BROKER = os.environ['KAFKA_BOOTSTRAP_SERVERS']
+
+# configurable from env
+MATCH_REPORT_EVERY = int(os.environ.get('MATCH_REPORT_EVERY', 200))  # trip updates between match-rate summaries
+STALE_AFTER_S = int(os.environ.get('STALE_AFTER_S', 300))  # a position reported longer ago no longer says where the bus is
+MOVING_MIN_KMH = float(os.environ.get('MOVING_MIN_KMH', 3))  # GPS speed is either 0 or a real speed; this ignores jitter
+
+match_counts: Counter[str] = Counter()  # how trip updates were matched to the timetable, for the summary line
+
+
+def with_delays(timetable: Timetable, tz: ZoneInfo, r: dict) -> dict:
+    """Add each stop's scheduled arrival and delay (seconds, positive = late) to a trip update.
+
+    The feed never fills in `delay`, so we compute it: predicted arrival - scheduled arrival.
+    Both stay None when there is nothing to compare against: the trip isn't in the timetable, it's a
+    frequency-based trip, or the stop isn't in the trip. `match` records how the trip was found.
+    """
+    trip, match = match_trip(timetable, r['trip_id'])
+    schedule = trip if match == 'exact' else None  # a frequency trip's stop times are a template, not a schedule
+    stops = []
+    for s in r['stops']:
+        scheduled = None
+        delay = None
+        stop_time = schedule.stops.get(s['stop_sequence']) if schedule else None
+        if stop_time is not None:
+            scheduled = stop_time.scheduled_at(r['start_date'], tz)
+            if s['arrival_time']:  # the feed may predict only a departure
+                delay = s['arrival_time'] - scheduled
+        stops.append({**s, 'scheduled_arrival': scheduled, 'delay': delay})
+    return {**r, 'stops': stops, 'match': match}
+
+
+def with_vehicle_state(r: dict) -> dict:
+    """Add derived fields to a vehicle position: speed in km/h, how old the position is, and whether the bus moves.
+
+    `age_s` is how long before the feed was generated the bus last reported. Ingestion only resends a bus when
+    its data changes, so old positions mostly show up right after ingestion starts; a bus that goes silent
+    stops producing records rather than producing stale ones.
+    """
+    speed_kmh = round(r['speed_ms'] * 3.6, 1)
+    age_s = r['feed_ts'] - r['ts']
+    return {**r, 'speed_kmh': speed_kmh, 'age_s': age_s,
+            'stale': age_s > STALE_AFTER_S, 'moving': speed_kmh >= MOVING_MIN_KMH}
+
+
+def with_names(timetable: Timetable, stop_names: dict[str, str], r: dict) -> dict:
+    """Add the public line name, destination and stop names to a vehicle position or trip update (None when unknown).
+
+    A vehicle position has one stop (`stop_id`); a trip update has a list of upcoming `stops`, each gets its name.
+    """
+    trip = timetable.get(r['trip_id'])  # not match_trip: frequency trips have a line and destination too
+    named = {**r, 'line': trip.line if trip else None, 'headsign': trip.headsign if trip else None}
+    if 'stop_id' in r:
+        named['stop_name'] = stop_names.get(r['stop_id'])
+    if 'stops' in r:
+        named['stops'] = [{**s, 'stop_name': stop_names.get(s['stop_id'])} for s in r['stops']]
+    return named
+
+
+def show_position(r: dict) -> None:
+    motion = 'moving' if r['moving'] else 'stopped'
+    stale = ' (stale)' if r['stale'] else ''
+    print(f"[position] bus {r['vehicle_id']:<4} line {r['line'] or '?':<4} → {r['headsign'] or '?'}: "
+          f"{r['status']} '{r['stop_name'] or r['stop_id']}' ({r['lat']:.5f}, {r['lon']:.5f}) "
+          f"{r['speed_kmh']:.0f} km/h {motion}, {r['age_s']}s old{stale}")
+
+
+def show_trip_update(r: dict) -> None:
+    nxt = r['stops'][0] if r['stops'] else None
+    eta = f"next stop '{nxt['stop_name'] or nxt['stop_id']}' in {(nxt['arrival_time'] - r['feed_ts']) / 60:.1f} min" if nxt and nxt["arrival_time"] else "no stops"
+    delay = f"delay {nxt['delay'] / 60:+.1f} min" if nxt and nxt['delay'] is not None else "delay ?"
+    print(f"[trip]     bus {r['vehicle_id']:<4} line {r['line'] or '?':<4} → {r['headsign'] or '?'}: {eta}, {delay} ({r['match']}), {len(r['stops'])} stops left")
+
+    match_counts[r['match']] += 1
+    total = match_counts.total()
+    if total % MATCH_REPORT_EVERY == 0:
+        print(f"[match]    {total} trip updates: " + ", ".join(f"{k} {v / total:.0%}" for k, v in match_counts.most_common()))
+
+
+def main() -> None:
+    app = Application(
+        broker_address=BROKER,
+        consumer_group='realtime-processing',
+        auto_offset_reset='latest',  # a fresh consumer group starts at live data, not the whole topic history
+    )
+    with download_gtfs(GTFS_URL) as z:  # once at startup: the timetable doesn't change while we run
+        timetable = load_timetable(z)
+        tz = load_timezone(z)
+        stop_names = load_stop_names(z)
+
+    # Ingestion writes string keys (vehicle_id) and JSON values
+    positions = app.dataframe(app.topic('vehicle_positions', key_deserializer='str'))
+    positions = positions.apply(with_vehicle_state)
+    positions = positions.apply(partial(with_names, timetable, stop_names))
+    positions = positions.update(show_position)
+    # Publish the enriched positions for the next layers; the message key (vehicle_id) is kept
+    _ = positions.to_topic(app.topic('vehicle_states', key_serializer='str', value_serializer='json'))
+
+    trip_updates = app.dataframe(app.topic('trip_updates', key_deserializer='str'))
+    trip_updates = trip_updates.apply(partial(with_delays, timetable, tz))
+    trip_updates = trip_updates.apply(partial(with_names, timetable, stop_names))
+    trip_updates = trip_updates.update(show_trip_update)
+    # Publish the enriched records for the next layers; the message key (vehicle_id) is kept
+    _ = trip_updates.to_topic(app.topic('trip_delays', key_serializer='str', value_serializer='json'))
+
+    app.run()  # runs every dataframe registered above
+
+
+if __name__ == '__main__':
+    main()

@@ -1,0 +1,5 @@
+# Keep the build context small: the image builds its own .venv from uv.lock
+.venv
+state
+__pycache__
+tests
