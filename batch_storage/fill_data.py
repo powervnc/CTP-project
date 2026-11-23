@@ -1,6 +1,6 @@
 from delta import *
 import pyspark.sql
-from pyspark.sql.types import FloatType, ShortType, StructType, StructField, StringType, IntegerType, LongType, DoubleType, BooleanType, ByteType
+from pyspark.sql.types import FloatType, ShortType, StructType, StructField, IntegerType, LongType, DoubleType, BooleanType, ByteType
 from kafka import KafkaConsumer
 import json
 import os
@@ -71,7 +71,6 @@ def main():
         StructField("vehicle_id", ShortType(), nullable=False),
         StructField("stop_id", ShortType(), nullable=False),
         StructField("is_stopped", BooleanType(), nullable=False),
-        StructField("stop", StringType(), nullable=False),
         StructField("latitude", DoubleType(), nullable=False),
         StructField("longitude", DoubleType(), nullable=False),
         StructField("bearing", DoubleType(), nullable=False),
