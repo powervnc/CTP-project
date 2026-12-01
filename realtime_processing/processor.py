@@ -64,12 +64,13 @@ def with_vehicle_state(r: dict) -> dict:
 
 
 def with_names(timetable: Timetable, stop_names: dict[str, str], r: dict) -> dict:
-    """Add the public line name, destination and stop names to a vehicle position or trip update (None when unknown).
+    """Add the public line name, direction, destination and stop names to a vehicle position or trip update (None when unknown).
 
     A vehicle position has one stop (`stop_id`); a trip update has a list of upcoming `stops`, each gets its name.
     """
     trip = timetable.get(r['trip_id'])  # not match_trip: frequency trips have a line and destination too
-    named = {**r, 'line': trip.line if trip else None, 'headsign': trip.headsign if trip else None}
+    named = {**r, 'line': trip.line if trip else None, 'direction': trip.direction if trip else None,
+             'headsign': trip.headsign if trip else None}
     if 'stop_id' in r:
         named['stop_name'] = stop_names.get(r['stop_id'])
     if 'stops' in r:
@@ -90,20 +91,25 @@ def detect_arrivals(previous: dict | None, r: dict) -> tuple[dict | None, list[d
     if r['match'] != 'exact' or not r['stops']:
         # A frequency trip's id is shared by all its runs, so the feed lists two runs of one bus under one id
         return None, []
-    current = {'trip_id': r['trip_id'], 'start_date': r['start_date'], 'feed_ts': r['feed_ts'], 'stops': r['stops']}
-    if previous is None or (previous['trip_id'], previous['start_date']) != (r['trip_id'], r['start_date']):
-        return current, []  # a new trip: nothing to compare with yet
+    trip = {k: r[k] for k in ('trip_id', 'start_date', 'route_id', 'direction', 'line', 'headsign')}
+    current = {**trip, 'feed_ts': r['feed_ts'], 'stops': r['stops']}
+    if previous is None:
+        return current, []
     first = r['stops'][0]['stop_sequence']
-    if first < previous['stops'][0]['stop_sequence']:
-        return previous, []  # the feed briefly lists a stop again that the bus already reached
+    if (previous['trip_id'], previous['start_date']) == (r['trip_id'], r['start_date']):
+        if first < previous['stops'][0]['stop_sequence']:
+            return previous, []  # the feed briefly lists a stop again that the bus already reached
+    elif (previous['route_id'], previous['direction'], previous['start_date']) != (r['route_id'], r['direction'], r['start_date']):
+        return current, []  # a new run: nothing to compare with yet
+    # Same trip, or CTP re-matched the bus mid-route to another trip of the same line and direction: the run carries on.
+    # A new run in the same direction starts from an earlier stop, so it finds nothing passed and just starts over.
     window_s = r['feed_ts'] - previous['feed_ts']
     arrivals = []
     for s in previous['stops']:
         if s['stop_sequence'] < first:
             delay = r['feed_ts'] - s['scheduled_arrival'] if s['scheduled_arrival'] else None
             arrivals.append({
-                'vehicle_id': r['vehicle_id'], 'trip_id': r['trip_id'], 'start_date': r['start_date'],
-                'route_id': r['route_id'], 'line': r['line'], 'headsign': r['headsign'],
+                'vehicle_id': r['vehicle_id'], **{k: previous[k] for k in trip},  # the trip the stop was last listed under
                 'stop_sequence': s['stop_sequence'], 'stop_id': s['stop_id'], 'stop_name': s['stop_name'],
                 'arrived_at': r['feed_ts'], 'window_s': window_s,
                 'scheduled_arrival': s['scheduled_arrival'], 'delay': delay,

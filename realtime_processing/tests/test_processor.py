@@ -116,7 +116,7 @@ class WithNamesTests(unittest.TestCase):
 
     def test_position_gets_line_destination_and_stop_name(self) -> None:
         out = self.run_with_names(position())
-        self.assertEqual((out['line'], out['headsign'], out['stop_name']), ('28B', 'VIVO Sosire', 'Peana'))
+        self.assertEqual((out['line'], out['direction'], out['headsign'], out['stop_name']), ('28B', 1, 'VIVO Sosire', 'Peana'))
 
     def test_frequency_trip_is_named_too(self) -> None:
         out = self.run_with_names(position(trip_id='183_0_S_freq', stop_id='224'))
@@ -124,7 +124,7 @@ class WithNamesTests(unittest.TestCase):
 
     def test_unknown_trip_and_stop_give_none(self) -> None:
         out = self.run_with_names(position(trip_id='999_0_S_1_0800', stop_id='999'))
-        self.assertEqual((out['line'], out['headsign'], out['stop_name']), (None, None, None))
+        self.assertEqual((out['line'], out['direction'], out['headsign'], out['stop_name']), (None, None, None, None))
 
     def test_trip_update_names_every_stop(self) -> None:
         record = trip_update('20_1_S_6_1240', [(0, '70', None), (8, '211', None)])
@@ -193,9 +193,24 @@ class DetectArrivalsTests(unittest.TestCase):
         self.assertEqual(state['feed_ts'], self.T0 + 150)
 
     def test_new_trip_starts_over(self) -> None:
-        state, found = self.run_updates(self.update((0, 8), at=0), self.update((0, 1), at=50, trip_id='20_0_S_18_2350'))
+        # The other direction of the line, already further along than stop 0: still nothing was reached
+        state, found = self.run_updates(self.update((0, 8), at=0), self.update((1,), at=50, trip_id='20_0_S_18_2350'))
         self.assertEqual(found, [[], []])
         self.assertEqual(state['trip_id'], '20_0_S_18_2350')
+
+    def test_rematch_to_another_trip_of_the_line_carries_on(self) -> None:
+        # Like bus 101 on line 25: CTP moved it to the run 5 min earlier while the stop it reached dropped off
+        state, found = self.run_updates(self.update((0, 1, 8), at=0), self.update((1, 8), at=50, trip_id='20_1_S_5_1235'),
+                                        self.update((8,), at=100, trip_id='20_1_S_5_1235'))
+        self.assertEqual([[(a['stop_sequence'], a['trip_id']) for a in step] for step in found],
+                         [[], [(0, '20_1_S_6_1240')], [(1, '20_1_S_5_1235')]])
+        self.assertEqual(found[1][0]['scheduled_arrival'], local(2026, 11, 21, 12, 40))  # the schedule it was listed under
+        self.assertEqual(state['trip_id'], '20_1_S_5_1235')
+
+    def test_new_run_of_the_line_in_the_same_direction_starts_over(self) -> None:
+        state, found = self.run_updates(self.update((8,), at=0), self.update((0, 8), at=50, trip_id='20_1_S_5_1235'))
+        self.assertEqual(found, [[], []])
+        self.assertEqual((state['trip_id'], state['feed_ts']), ('20_1_S_5_1235', self.T0 + 50))
 
     def test_same_trip_on_the_next_day_starts_over(self) -> None:
         _, found = self.run_updates(self.update((8,), at=0), self.update((0, 8), at=50, start_date='20261122'),

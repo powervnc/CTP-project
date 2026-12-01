@@ -13,6 +13,7 @@ FILES = {
     'trips.txt': (
         'route_id,service_id,trip_id,trip_headsign,direction_id\n'
         '20,S,20_1_S_6_1240,VIVO Sosire,1\n'
+        '20,S,20_1_S_5_1235,VIVO Sosire,1\n'  # the run 5 min earlier, same line and direction
         '20,S,20_0_S_18_2350,P-ța M.Viteazu Sosire,0\n'  # runs past midnight
         '183,S,183_0_S_freq,Aeroport Terminal,0\n'  # frequency-based
     ),
@@ -20,6 +21,8 @@ FILES = {
         'trip_id,arrival_time,departure_time,stop_id,stop_sequence\n'
         '20_1_S_6_1240,12:40:00,12:40:00,70,0\n'
         '20_1_S_6_1240,13:29:00,13:29:00,211,8\n'
+        '20_1_S_5_1235,12:35:00,12:35:00,70,0\n'
+        '20_1_S_5_1235,13:24:00,13:24:00,211,8\n'
         '20_0_S_18_2350,23:50:00,23:50:00,10,0\n'
         '20_0_S_18_2350,24:10:00,24:10:00,11,1\n'
         '183_0_S_freq,08:00:00,08:00:00,742,0\n'
