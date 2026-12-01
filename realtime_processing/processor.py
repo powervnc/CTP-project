@@ -77,6 +77,40 @@ def with_names(timetable: Timetable, stop_names: dict[str, str], r: dict) -> dic
     return named
 
 
+def detect_arrivals(previous: dict | None, r: dict) -> tuple[dict | None, list[dict]]:
+    """Find the stops a bus actually arrived at since its previous trip update.
+
+    A stop drops off the trip update's list of upcoming stops when the bus gets there, so every stop still listed last
+    time but missing now was reached in between.
+    We time it at this update; `window_s` says how much earlier it could have been.
+
+    `previous` is the state returned for this bus's previous trip update (None for its first one).
+    Returns the state to keep for the next update and the arrivals found.
+    """
+    if r['match'] != 'exact' or not r['stops']:
+        # A frequency trip's id is shared by all its runs, so the feed lists two runs of one bus under one id
+        return None, []
+    current = {'trip_id': r['trip_id'], 'start_date': r['start_date'], 'feed_ts': r['feed_ts'], 'stops': r['stops']}
+    if previous is None or (previous['trip_id'], previous['start_date']) != (r['trip_id'], r['start_date']):
+        return current, []  # a new trip: nothing to compare with yet
+    first = r['stops'][0]['stop_sequence']
+    if first < previous['stops'][0]['stop_sequence']:
+        return previous, []  # the feed briefly lists a stop again that the bus already reached
+    window_s = r['feed_ts'] - previous['feed_ts']
+    arrivals = []
+    for s in previous['stops']:
+        if s['stop_sequence'] < first:
+            delay = r['feed_ts'] - s['scheduled_arrival'] if s['scheduled_arrival'] else None
+            arrivals.append({
+                'vehicle_id': r['vehicle_id'], 'trip_id': r['trip_id'], 'start_date': r['start_date'],
+                'route_id': r['route_id'], 'line': r['line'], 'headsign': r['headsign'],
+                'stop_sequence': s['stop_sequence'], 'stop_id': s['stop_id'], 'stop_name': s['stop_name'],
+                'arrived_at': r['feed_ts'], 'window_s': window_s,
+                'scheduled_arrival': s['scheduled_arrival'], 'delay': delay,
+            })
+    return current, arrivals
+
+
 def show_position(r: dict) -> None:
     motion = 'moving' if r['moving'] else 'stopped'
     stale = ' (stale)' if r['stale'] else ''

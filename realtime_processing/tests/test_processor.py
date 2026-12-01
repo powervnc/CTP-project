@@ -5,16 +5,18 @@ import unittest
 os.environ.setdefault('KAFKA_BOOTSTRAP_SERVERS', 'unused')  # processor.py reads it on import; no broker is contacted
 
 from gtfs_fixture import TZ, local, make_gtfs_zip
-from processor import MOVING_MIN_KMH, STALE_AFTER_S, with_delays, with_names, with_vehicle_state
+from processor import MOVING_MIN_KMH, STALE_AFTER_S, detect_arrivals, with_delays, with_names, with_vehicle_state
 from static_gtfs import load_stop_names, load_timetable
 
 
-def trip_update(trip_id: str, stops: list[tuple[int, str, int | None]], start_date: str = '20261121') -> dict:
+def trip_update(trip_id: str, stops: list[tuple[int, str, int | None]], start_date: str = '20261121',
+                feed_ts: int = 0) -> dict:
     """A trip update shaped like ingestion's records: stops are (stop_sequence, stop_id, predicted arrival)."""
     return {
         'vehicle_id': '226', 'route_id': '20', 'trip_id': trip_id, 'start_date': start_date,
         'stops': [{'stop_id': stop_id, 'stop_sequence': seq, 'arrival_time': arrival, 'departure_time': None,
                    'delay': None} for seq, stop_id, arrival in stops],
+        'ts': feed_ts, 'feed_ts': feed_ts,
     }
 
 
@@ -132,6 +134,78 @@ class WithNamesTests(unittest.TestCase):
         self.assertEqual([s['stop_name'] for s in out['stops']], ['Polus Center', 'Peana'])
         self.assertNotIn('stop_name', out)  # a trip update has no single stop of its own
         self.assertEqual(record, original)
+
+
+class DetectArrivalsTests(unittest.TestCase):
+    # Trip 20_1_S_6_1240 is scheduled at stop 0 ('70') at 12:40 and stop 8 ('211') at 13:29; 1-7 aren't in the fixture
+    T0 = local(2026, 11, 21, 12, 41)
+
+    def setUp(self) -> None:
+        z = make_gtfs_zip()
+        self.timetable = load_timetable(z)
+        self.stop_names = load_stop_names(z)
+
+    def update(self, first_stops: tuple[int, ...], at: int, trip_id: str = '20_1_S_6_1240',
+               start_date: str = '20261121') -> dict:
+        """An enriched trip update (as the pipeline hands it over) listing these upcoming stop sequences, `at` s after T0."""
+        stop_ids = {0: '70', 8: '211'}
+        record = trip_update(trip_id, [(seq, stop_ids.get(seq, f'x{seq}'), None) for seq in first_stops],
+                             start_date, feed_ts=self.T0 + at)
+        return with_names(self.timetable, self.stop_names, with_delays(self.timetable, TZ, record))
+
+    def run_updates(self, *updates: dict) -> tuple[dict | None, list[list[dict]]]:
+        """Feed updates through detect_arrivals like the stream would; returns the final state and each step's arrivals."""
+        state, found = None, []
+        for u in updates:
+            state, arrivals = detect_arrivals(state, u)
+            found.append(arrivals)
+        return state, found
+
+    def test_first_update_only_remembers(self) -> None:
+        state, found = self.run_updates(self.update((0, 8), at=0))
+        self.assertEqual(found, [[]])
+        self.assertEqual((state['trip_id'], state['feed_ts']), ('20_1_S_6_1240', self.T0))
+
+    def test_dropped_stop_is_an_arrival(self) -> None:
+        _, found = self.run_updates(self.update((0, 8), at=0), self.update((8,), at=50))
+        self.assertEqual(len(found[1]), 1)
+        a = found[1][0]
+        self.assertEqual((a['stop_sequence'], a['stop_id'], a['stop_name'], a['line']), (0, '70', 'Polus Center', '28B'))
+        self.assertEqual((a['arrived_at'], a['window_s']), (self.T0 + 50, 50))
+        self.assertEqual(a['scheduled_arrival'], local(2026, 11, 21, 12, 40))
+        self.assertEqual(a['delay'], 60 + 50)  # scheduled 12:40, arrived 12:41:50
+
+    def test_window_starts_at_the_latest_update(self) -> None:
+        _, found = self.run_updates(self.update((0, 8), at=0), self.update((0, 8), at=50), self.update((8,), at=100))
+        self.assertEqual(found[1], [])
+        self.assertEqual(found[2][0]['window_s'], 50)
+
+    def test_several_stops_dropped_at_once_share_the_time(self) -> None:
+        _, found = self.run_updates(self.update((0, 1, 2, 8), at=0), self.update((2, 8), at=50))
+        self.assertEqual([a['stop_sequence'] for a in found[1]], [0, 1])
+        self.assertEqual({a['arrived_at'] for a in found[1]}, {self.T0 + 50})
+        self.assertIsNone(found[1][1]['delay'])  # stop 1 has no scheduled time to compare with
+
+    def test_going_back_is_ignored_and_does_not_repeat_an_arrival(self) -> None:
+        state, found = self.run_updates(self.update((0, 1, 8), at=0), self.update((1, 8), at=50),
+                                        self.update((0, 1, 8), at=100), self.update((1, 8), at=150))
+        self.assertEqual([[a['stop_sequence'] for a in step] for step in found], [[], [0], [], []])
+        self.assertEqual(state['feed_ts'], self.T0 + 150)
+
+    def test_new_trip_starts_over(self) -> None:
+        state, found = self.run_updates(self.update((0, 8), at=0), self.update((0, 1), at=50, trip_id='20_0_S_18_2350'))
+        self.assertEqual(found, [[], []])
+        self.assertEqual(state['trip_id'], '20_0_S_18_2350')
+
+    def test_same_trip_on_the_next_day_starts_over(self) -> None:
+        _, found = self.run_updates(self.update((8,), at=0), self.update((0, 8), at=50, start_date='20261122'),
+                                    self.update((8,), at=100, start_date='20261122'))
+        self.assertEqual([[a['stop_sequence'] for a in step] for step in found], [[], [], [0]])
+
+    def test_frequency_trip_is_skipped(self) -> None:
+        state, found = self.run_updates(self.update((0, 1), at=0, trip_id='183_0_S_freq'),
+                                        self.update((1,), at=50, trip_id='183_0_S_freq'))
+        self.assertEqual((state, found), (None, [[], []]))
 
 
 if __name__ == '__main__':
