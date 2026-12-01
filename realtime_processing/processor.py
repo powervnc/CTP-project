@@ -7,13 +7,16 @@ Step 2: add derived fields to vehicle positions: speed in km/h, how old the posi
 Step 3: add each stop's scheduled arrival and delay to trip updates, using the static timetable.
     Why? Because CTP Cluj does not fill the 'delay' field in the feed...
     The enriched trip updates are published to the `trip_delays` topic.
+Step 4: detect when buses actually arrived at stops: a stop drops off a bus's trip update when the bus gets there.
+    Stateful: each bus's previous trip update is kept in Quix's state store.
+    The arrivals, with their actual delay, are published to the `stop_arrivals` topic.
 """
 import os
 from collections import Counter
 from functools import partial
 from zoneinfo import ZoneInfo
 
-from quixstreams import Application
+from quixstreams import Application, State
 
 from gtfs_helpers import download_gtfs
 from static_gtfs import GTFS_URL, Timetable, load_stop_names, load_timetable, load_timezone, match_trip
@@ -21,7 +24,6 @@ from static_gtfs import GTFS_URL, Timetable, load_stop_names, load_timetable, lo
 BROKER = os.environ['KAFKA_BOOTSTRAP_SERVERS']
 
 # configurable from env
-MATCH_REPORT_EVERY = int(os.environ.get('MATCH_REPORT_EVERY', 200))  # trip updates between match-rate summaries
 STALE_AFTER_S = int(os.environ.get('STALE_AFTER_S', 300))  # a position reported longer ago no longer says where the bus is
 MOVING_MIN_KMH = float(os.environ.get('MOVING_MIN_KMH', 3))  # GPS speed is either 0 or a real speed; this ignores jitter
 
@@ -117,6 +119,16 @@ def detect_arrivals(previous: dict | None, r: dict) -> tuple[dict | None, list[d
     return current, arrivals
 
 
+def find_arrivals(r: dict, state: State) -> list[dict]:
+    """detect_arrivals with its state kept by Quix: `state` belongs to the message key, i.e. to this bus."""
+    current, arrivals = detect_arrivals(state.get('last_update'), r)
+    if current is None:
+        state.delete('last_update')
+    else:
+        state.set('last_update', current)
+    return arrivals
+
+
 def show_position(r: dict) -> None:
     motion = 'moving' if r['moving'] else 'stopped'
     stale = ' (stale)' if r['stale'] else ''
@@ -131,10 +143,11 @@ def show_trip_update(r: dict) -> None:
     delay = f"delay {nxt['delay'] / 60:+.1f} min" if nxt and nxt['delay'] is not None else "delay ?"
     print(f"[trip]     bus {r['vehicle_id']:<4} line {r['line'] or '?':<4} → {r['headsign'] or '?'}: {eta}, {delay} ({r['match']}), {len(r['stops'])} stops left")
 
-    match_counts[r['match']] += 1
-    total = match_counts.total()
-    if total % MATCH_REPORT_EVERY == 0:
-        print(f"[match]    {total} trip updates: " + ", ".join(f"{k} {v / total:.0%}" for k, v in match_counts.most_common()))
+
+def show_arrival(r: dict) -> None:
+    delay = f"delay {r['delay'] / 60:+.1f} min" if r['delay'] is not None else "delay ?"
+    print(f"[arrival]  bus {r['vehicle_id']:<4} line {r['line'] or '?':<4} → {r['headsign'] or '?'}: "
+          f"reached #{r['stop_sequence']} '{r['stop_name'] or r['stop_id']}', {delay} (within {r['window_s']}s)")
 
 
 def main() -> None:
@@ -162,6 +175,11 @@ def main() -> None:
     trip_updates = trip_updates.update(show_trip_update)
     # Publish the enriched records for the next layers; the message key (vehicle_id) is kept
     _ = trip_updates.to_topic(app.topic('trip_delays', key_serializer='str', value_serializer='json'))
+
+    # A branch of the enriched trip updates: each update gives zero, one or more arrivals, one message each
+    arrivals = trip_updates.apply(find_arrivals, stateful=True, expand=True)
+    arrivals = arrivals.update(show_arrival)
+    _ = arrivals.to_topic(app.topic('stop_arrivals', key_serializer='str', value_serializer='json'))
 
     app.run()  # runs every dataframe registered above
 

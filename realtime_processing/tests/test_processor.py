@@ -5,7 +5,7 @@ import unittest
 os.environ.setdefault('KAFKA_BOOTSTRAP_SERVERS', 'unused')  # processor.py reads it on import; no broker is contacted
 
 from gtfs_fixture import TZ, local, make_gtfs_zip
-from processor import MOVING_MIN_KMH, STALE_AFTER_S, detect_arrivals, with_delays, with_names, with_vehicle_state
+from processor import MOVING_MIN_KMH, STALE_AFTER_S, detect_arrivals, find_arrivals, with_delays, with_names, with_vehicle_state
 from static_gtfs import load_stop_names, load_timetable
 
 
@@ -221,6 +221,39 @@ class DetectArrivalsTests(unittest.TestCase):
         state, found = self.run_updates(self.update((0, 1), at=0, trip_id='183_0_S_freq'),
                                         self.update((1,), at=50, trip_id='183_0_S_freq'))
         self.assertEqual((state, found), (None, [[], []]))
+
+
+class FakeState:
+    """Stands in for Quix's per-key State: get / set / delete on a dict."""
+    def __init__(self) -> None:
+        self.values: dict = {}
+
+    def get(self, key: str, default=None):
+        return self.values.get(key, default)
+
+    def set(self, key: str, value) -> None:
+        self.values[key] = value
+
+    def delete(self, key: str) -> None:
+        self.values.pop(key, None)
+
+
+class FindArrivalsTests(unittest.TestCase):
+    T0 = DetectArrivalsTests.T0
+    setUp = DetectArrivalsTests.setUp
+    update = DetectArrivalsTests.update
+
+    def test_keeps_the_state_between_updates(self) -> None:
+        state = FakeState()
+        self.assertEqual(find_arrivals(self.update((0, 8), at=0), state), [])
+        self.assertEqual(state.values['last_update']['feed_ts'], self.T0)
+        self.assertEqual([a['stop_sequence'] for a in find_arrivals(self.update((8,), at=50), state)], [0])
+
+    def test_frequency_trip_clears_the_state(self) -> None:
+        state = FakeState()
+        find_arrivals(self.update((0, 8), at=0), state)
+        find_arrivals(self.update((0, 1), at=50, trip_id='183_0_S_freq'), state)
+        self.assertEqual(state.values, {})
 
 
 if __name__ == '__main__':
