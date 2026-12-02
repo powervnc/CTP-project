@@ -1,59 +1,85 @@
-# Batch processing prototype
+# Batch processing layer
 
-This folder is the offline training part of the ML layer. It reads a prepared
-trip-stop training dataset, trains a delay model with Spark MLlib, evaluates it
-against the current feed-reported delay, and saves the model and metrics.
+Trains a Spark ML model to estimate the error in the CTP GTFS-Realtime feed's arrival ETA (expected arrival time).
 
-It does not consume Kafka directly or run live predictions. The sample CSV is
-synthetic and exists only to demonstrate the expected input shape and training
-flow.
+For each trip update, the model predicts the difference between the observed arrival at the next stop and the ETA provided by the feed:
 
-## Input contract
-
-The CSV or Delta table must contain one row per trip-stop prediction snapshot:
-
-| Column | Meaning |
-|---|---|
-| `snapshot_time_epoch` | Unix time when the prediction snapshot was available |
-| `route_id` | Route identifier |
-| `stop_id` | Stop being predicted |
-| `stop_sequence` | Stop's sequence in the trip |
-| `scheduled_arrival_epoch` | Scheduled arrival time at that stop |
-| `feed_delay_seconds` | Delay reported by the live feed at snapshot time |
-| `speed_ms` | Vehicle speed at snapshot time |
-| `actual_arrival_epoch` | Observed arrival time; training label only |
-
-The job derives `seconds_to_scheduled` and `actual_delay_seconds`. It must not
-use `actual_arrival_epoch` as a model feature: that value is only known after the
-bus arrives.
-
-The realtime processor's feed-derived delay is a feature and a simple baseline,
-not the actual-arrival label. Historical vehicle-position data will be needed to
-derive `actual_arrival_epoch`.
-
-## Run with the sample
-
-From the repository root, in an environment with the project's Spark/Delta
-dependencies and a Spark-compatible Java runtime:
-
-```powershell
-uv run --project batch_storage python batch_processing/train_arrival_delay.py `
-  --input batch_processing/sample_training_data.csv `
-  --format csv `
-  --output batch_processing/runs/arrival-delay-v1
+```text
+ETA error = actual arrival - feed ETA
 ```
 
-For a prepared Delta table, use `--format delta` and pass its table path as
-`--input`. The output directory contains a Spark ML pipeline model and
-`metrics.json`. Choose a new output directory for each run.
+A positive error means the vehicle arrived later than predicted and a negative error means it arrived earlier. The predicted error can be added to the feed ETA to obtain a corrected estimate (actual arrival = feed ETA + ETA error).
 
-## Next integration steps
+## Model inputs
 
-1. Persist the Kafka history in Delta and prepare rows using the input contract
-   above.
-2. Derive actual arrival times from observed vehicle positions and validate
-   those labels.
-3. Add features only when they are available both in historical training data
-   and to the realtime processor at prediction time.
-4. Make the saved model directory available to the realtime service; that
-   service owns live inference and writing predictions to speed storage.
+| Feature | Description |
+|---|---|
+| `seconds_to_eta` | The difference between the trip-update snapshot time and the feed ETA |
+| `stops_left` | Nr. of stops remaining |
+| `velocity` | Velocity of the vehicle at its latest position before the snapshot |
+
+> **Note:** See [`sample_training_data.csv`](./sample_training_data.csv) for an example of the model features used for training.
+
+
+### Train/test split
+
+The data is split chronologically using `snapshot_time_epoch`. Updates at or
+before the 80th-percentile time cutoff are used for training and the others are
+used for testing.
+
+## How to run
+
+### With Docker
+
+Start the services that collect and store live CTP data:
+
+```powershell
+docker compose up --build -d broker ingestion batch-storage
+```
+
+Ingestion publishes feed updates to Kafka, batch storage writes them to the
+Delta tables under `data` (wait for a while in order to collect data for training).
+
+Train from the collected CTP data:
+
+```powershell
+docker compose exec batch-storage uv run --no-sync python -m batch_processing.train_arrival_delay `
+  --input data `
+  --format ctp-delta `
+  --output data/models/arrival-eta-error-v1
+```
+
+For a quick test, train from the
+sample CSV:
+
+```powershell
+docker compose exec batch-storage uv run --no-sync python -m batch_processing.train_arrival_delay `
+  --input batch_processing/sample_training_data.csv `
+  --format csv `
+  --output data/models/arrival-eta-error-sample-v1
+```
+
+Use `--input` for the source path and `--output` for the model directory.
+
+| Format | Input |
+|---|---|
+| `csv` (default) | CSV file containing the training columns |
+| `delta` | Delta table containing the training columns |
+| `ctp-delta` | Data directory containing `trip_update/` and `position/` Delta tables |
+
+## Code layout
+
+| File | Role |
+|---|---|
+| `train_arrival_delay.py` | Command-line entry point and Spark configuration |
+| `training_data.py` | Reads data and constructs training rows |
+| `model_training.py` | Trains, evaluates, and saves model |
+| `test_train_arrival_delay.py` | Tests for training and data preparation (to be improved)|
+| `sample_training_data.csv` | Example input data| 
+
+
+# TBD 
+- periodically train the model using a script (try to avoid retraining with the same data)
+- refactor code 
+- improve the model
+- currently the model is saved in a file inside the container (see if this is enough)

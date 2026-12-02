@@ -7,55 +7,8 @@ from pathlib import Path
 from delta import configure_spark_with_delta_pip
 from pyspark.sql import SparkSession
 
-if __package__:
-    from .model_training import evaluate, train
-    from .training_data import (
-        CSV_SCHEMA,
-        FEATURE_COLUMNS,
-        LABEL_COLUMN,
-        POSITION_COLUMNS,
-        REQUIRED_COLUMNS,
-        TRIP_UPDATE_COLUMNS,
-        _build_ctp_training_rows,
-        _require_columns,
-        chronological_split,
-        prepare_training_rows,
-        read_input,
-    )
-else:
-    from model_training import evaluate, train
-    from training_data import (
-        CSV_SCHEMA,
-        FEATURE_COLUMNS,
-        LABEL_COLUMN,
-        POSITION_COLUMNS,
-        REQUIRED_COLUMNS,
-        TRIP_UPDATE_COLUMNS,
-        _build_ctp_training_rows,
-        _require_columns,
-        chronological_split,
-        prepare_training_rows,
-        read_input,
-    )
-
-__all__ = [
-    "CSV_SCHEMA",
-    "FEATURE_COLUMNS",
-    "LABEL_COLUMN",
-    "POSITION_COLUMNS",
-    "REQUIRED_COLUMNS",
-    "TRIP_UPDATE_COLUMNS",
-    "_build_ctp_training_rows",
-    "_require_columns",
-    "chronological_split",
-    "create_spark",
-    "evaluate",
-    "main",
-    "parse_args",
-    "prepare_training_rows",
-    "read_input",
-    "train",
-]
+from .model_training import train
+from .training_data import read_input
 
 
 def parse_args() -> argparse.Namespace:
@@ -65,7 +18,7 @@ def parse_args() -> argparse.Namespace:
         required=True,
         help="Training file/table path, or Delta data root for ctp-delta",
     )
-    parser.add_argument("--format", choices=("csv", "delta", "ctp-delta"), default="csv")
+    parser.add_argument("--format", choices=("csv", "delta", "ctp-delta"), default="csv") # ctp-delta is the args we will use for our project, csv and the other is for testing purposes 
     parser.add_argument("--output", required=True, help="New directory for this model run")
     args = parser.parse_args()
     return args

@@ -1,3 +1,5 @@
+"""Test batch-data preparation and arrival-ETA model training."""
+
 import json
 import math
 import tempfile
@@ -16,11 +18,11 @@ from pyspark.sql.types import (
     StructType,
 )
 
-from train_arrival_delay import (
+from batch_processing.model_training import train
+from batch_processing.training_data import (
     _build_ctp_training_rows,
     prepare_training_rows,
     read_input,
-    train,
 )
 
 

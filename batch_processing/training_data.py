@@ -1,4 +1,4 @@
-"""Read and prepare batch-layer data for arrival-ETA error training."""
+"""Read and prepare training data, split chronologically at the 80th-percentile cutoff."""
 
 from pathlib import Path
 

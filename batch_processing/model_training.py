@@ -1,20 +1,20 @@
-"""Fit, evaluate, and persist the arrival-delay model."""
+"""Fit and persist the model, train through the 80th-percentile time. The rest is for testing"""
 
-import json
-from datetime import datetime, timezone
+import json # in order to save in metrics.json
+from datetime import datetime, timezone # record when the model was trained
 from pathlib import Path
 
 from pyspark.ml import Pipeline, PipelineModel
 from pyspark.ml.feature import VectorAssembler
 from pyspark.ml.regression import LinearRegression
 from pyspark.sql import DataFrame
-from pyspark.sql import functions as F
+from pyspark.sql import functions as F #sql operations (ex:average)
 
 if __package__:
     from .training_data import (
-        FEATURE_COLUMNS,
-        LABEL_COLUMN,
-        _chronological_split_with_counts,
+        FEATURE_COLUMNS, # input features
+        LABEL_COLUMN, #column with expected answer
+        _chronological_split_with_counts, # split : new and old observations
         prepare_training_rows,
     )
 else:
@@ -29,12 +29,12 @@ else:
 def evaluate(model: PipelineModel, test: DataFrame) -> dict[str, float]:
     predictions = model.transform(test)
     metrics = predictions.agg(
-        F.avg(F.abs(F.col(LABEL_COLUMN) - F.col("prediction"))).alias("model_mae_seconds"),
+        F.avg(F.abs(F.col(LABEL_COLUMN) - F.col("prediction"))).alias("model_mae_seconds"), # MAE
         F.sqrt(
             F.avg(F.pow(F.col(LABEL_COLUMN) - F.col("prediction"), 2))
         ).alias("model_rmse_seconds"),
         F.avg(F.abs(F.col(LABEL_COLUMN))).alias("eta_baseline_mae_seconds"),
-    ).first()
+    ).first() # extract the data row containig the metrics from the dataframe
     return {key: float(metrics[key]) for key in metrics.asDict()}
 
 
