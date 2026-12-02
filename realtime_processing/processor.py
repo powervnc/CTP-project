@@ -10,6 +10,8 @@ Step 3: add each stop's scheduled arrival and delay to trip updates, using the s
 Step 4: detect when buses actually arrived at stops: a stop drops off a bus's trip update when the bus gets there.
     Stateful: each bus's previous trip update is kept in Quix's state store.
     The arrivals, with their actual delay, are published to the `stop_arrivals` topic.
+Step 5: our own arrival predictions, published to the `our_trip_delays` topic in the same shape as `trip_delays`,
+    so both can be shown and scored the same way. For now they copy CTP's predictions.
 """
 import os
 from collections import Counter
@@ -129,6 +131,20 @@ def find_arrivals(r: dict, state: State) -> list[dict]:
     return arrivals
 
 
+def predict_arrivals(r: dict) -> dict:
+    """Our own prediction of when the bus arrives at each of its upcoming stops, in the same shape as trip_delays.
+
+    For now it copies CTP's prediction (CTP keeps the bus's current delay for all its remaining stops);
+    our own model replaces that one line. The delay is recomputed from whatever we predict.
+    """
+    stops = []
+    for s in r['stops']:
+        predicted = s['arrival_time']  # TODO: CTP's prediction
+        delay = predicted - s['scheduled_arrival'] if predicted and s['scheduled_arrival'] else None
+        stops.append({**s, 'arrival_time': predicted, 'delay': delay})
+    return {**r, 'stops': stops}
+
+
 def show_position(r: dict) -> None:
     motion = 'moving' if r['moving'] else 'stopped'
     stale = ' (stale)' if r['stale'] else ''
@@ -175,6 +191,10 @@ def main() -> None:
     trip_updates = trip_updates.update(show_trip_update)
     # Publish the enriched records for the next layers; the message key (vehicle_id) is kept
     _ = trip_updates.to_topic(app.topic('trip_delays', key_serializer='str', value_serializer='json'))
+
+    # A branch with our own predictions for the same buses and stops, in the same shape as trip_delays
+    our_trip_updates = trip_updates.apply(predict_arrivals)
+    _ = our_trip_updates.to_topic(app.topic('our_trip_delays', key_serializer='str', value_serializer='json'))
 
     # A branch of the enriched trip updates: each update gives zero, one or more arrivals, one message each
     arrivals = trip_updates.apply(find_arrivals, stateful=True, expand=True)

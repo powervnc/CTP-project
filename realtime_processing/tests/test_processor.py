@@ -5,7 +5,8 @@ import unittest
 os.environ.setdefault('KAFKA_BOOTSTRAP_SERVERS', 'unused')  # processor.py reads it on import; no broker is contacted
 
 from gtfs_fixture import TZ, local, make_gtfs_zip
-from processor import MOVING_MIN_KMH, STALE_AFTER_S, detect_arrivals, find_arrivals, with_delays, with_names, with_vehicle_state
+from processor import (MOVING_MIN_KMH, STALE_AFTER_S, detect_arrivals, find_arrivals, predict_arrivals, with_delays,
+                       with_names, with_vehicle_state)
 from static_gtfs import load_stop_names, load_timetable
 
 
@@ -221,6 +222,31 @@ class DetectArrivalsTests(unittest.TestCase):
         state, found = self.run_updates(self.update((0, 1), at=0, trip_id='183_0_S_freq'),
                                         self.update((1,), at=50, trip_id='183_0_S_freq'))
         self.assertEqual((state, found), (None, [[], []]))
+
+
+class PredictArrivalsTests(unittest.TestCase):
+    def setUp(self) -> None:
+        z = make_gtfs_zip()
+        timetable = load_timetable(z)
+        record = trip_update('20_1_S_6_1240', [(0, '70', local(2026, 11, 21, 12, 41)), (5, 'x5', local(2026, 11, 21, 13)),
+                                               (8, '211', None)], feed_ts=local(2026, 11, 21, 12, 39))
+        self.ctp = with_names(timetable, load_stop_names(z), with_delays(timetable, TZ, record))  # a trip_delays record
+
+    def test_same_shape_as_trip_delays(self) -> None:
+        ours = predict_arrivals(self.ctp)
+        self.assertEqual(ours.keys(), self.ctp.keys())
+        self.assertEqual([s.keys() for s in ours['stops']], [s.keys() for s in self.ctp['stops']])
+
+    def test_delay_follows_our_prediction(self) -> None:
+        for s in predict_arrivals(self.ctp)['stops']:
+            expected = s['arrival_time'] - s['scheduled_arrival'] if s['arrival_time'] and s['scheduled_arrival'] else None
+            self.assertEqual(s['delay'], expected)
+
+    def test_for_now_copies_ctps_predictions(self) -> None:
+        # Placeholder behaviour: replace this test when our own model goes in
+        original = copy.deepcopy(self.ctp)
+        self.assertEqual(predict_arrivals(self.ctp), self.ctp)
+        self.assertEqual(self.ctp, original)
 
 
 class FakeState:
