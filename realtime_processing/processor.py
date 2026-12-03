@@ -17,6 +17,8 @@ from quixstreams import Application
 
 from gtfs_helpers import download_gtfs
 from static_gtfs import GTFS_URL, Timetable, load_stop_names, load_timetable, load_timezone, match_trip
+from db_connect import connect
+
 
 BROKER = os.environ['KAFKA_BOOTSTRAP_SERVERS']
 
@@ -27,6 +29,7 @@ MOVING_MIN_KMH = float(os.environ.get('MOVING_MIN_KMH', 3))  # GPS speed is eith
 
 match_counts: Counter[str] = Counter()  # how trip updates were matched to the timetable, for the summary line
 
+DB_CONNECTION = connect() # connection to the analythical database
 
 def with_delays(timetable: Timetable, tz: ZoneInfo, r: dict) -> dict:
     """Add each stop's scheduled arrival and delay (seconds, positive = late) to a trip update.
@@ -96,6 +99,13 @@ def show_trip_update(r: dict) -> None:
     if total % MATCH_REPORT_EVERY == 0:
         print(f"[match]    {total} trip updates: " + ", ".join(f"{k} {v / total:.0%}" for k, v in match_counts.most_common()))
 
+def write_positions_to_db(r: dict) -> None:
+    pass
+
+
+def write_trip_updates_to_db(r: dict) -> None:
+    pass
+
 
 def main() -> None:
     app = Application(
@@ -113,6 +123,7 @@ def main() -> None:
     positions = positions.apply(with_vehicle_state)
     positions = positions.apply(partial(with_names, timetable, stop_names))
     positions = positions.update(show_position)
+    positions = positions.update(write_positions_to_db)
     # Publish the enriched positions for the next layers; the message key (vehicle_id) is kept
     _ = positions.to_topic(app.topic('vehicle_states', key_serializer='str', value_serializer='json'))
 
@@ -120,6 +131,7 @@ def main() -> None:
     trip_updates = trip_updates.apply(partial(with_delays, timetable, tz))
     trip_updates = trip_updates.apply(partial(with_names, timetable, stop_names))
     trip_updates = trip_updates.update(show_trip_update)
+    trip_updates = trip_updates.update(write_trip_updates_to_db)
     # Publish the enriched records for the next layers; the message key (vehicle_id) is kept
     _ = trip_updates.to_topic(app.topic('trip_delays', key_serializer='str', value_serializer='json'))
 

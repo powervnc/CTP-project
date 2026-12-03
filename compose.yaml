@@ -45,6 +45,18 @@ services:
     ports:
       - 8080:8080
 
+  analythical_storage:
+    build: analythical_storage/
+    volumes: 
+      - postgres-data:/var/lib/postgresql
+    ports:
+      - 5432:5432
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 10s
+      retries: 6
+
   # Real-time processing layer:
   #   trip_updates + static timetable -> trip_delays
   #   vehicle_positions + static timetable -> vehicle_states
@@ -53,14 +65,18 @@ services:
     depends_on:
       broker:
         condition: service_healthy
+      analythical_storage:
+        condition: service_healthy
     environment:
       KAFKA_BOOTSTRAP_SERVERS: broker:19092
       STALE_AFTER_S: 300  # a vehicle position reported longer ago than this counts as stale
       MOVING_MIN_KMH: 3  # slower than this counts as stopped
 
+
 volumes:
   kafka_data:  # broker
   delta-data:  # batch-storage
+  postgres-data:  # analythical_storage
 
 networks:
   spark-net:
