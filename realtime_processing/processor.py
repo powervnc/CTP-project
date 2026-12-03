@@ -7,13 +7,18 @@ Step 2: add derived fields to vehicle positions: speed in km/h, how old the posi
 Step 3: add each stop's scheduled arrival and delay to trip updates, using the static timetable.
     Why? Because CTP Cluj does not fill the 'delay' field in the feed...
     The enriched trip updates are published to the `trip_delays` topic.
+Step 4: detect when buses actually arrived at stops: a stop drops off a bus's trip update when the bus gets there.
+    Stateful: each bus's previous trip update is kept in Quix's state store.
+    The arrivals, with their actual delay, are published to the `stop_arrivals` topic.
+Step 5: our own arrival predictions, published to the `our_trip_delays` topic in the same shape as `trip_delays`,
+    so both can be shown and scored the same way. For now they copy CTP's predictions.
 """
 import os
 from collections import Counter
 from functools import partial
 from zoneinfo import ZoneInfo
 
-from quixstreams import Application
+from quixstreams import Application, State
 
 from gtfs_helpers import download_gtfs
 from static_gtfs import GTFS_URL, Timetable, load_stop_names, load_timetable, load_timezone, match_trip
@@ -23,7 +28,6 @@ from db_connect import connect
 BROKER = os.environ['KAFKA_BOOTSTRAP_SERVERS']
 
 # configurable from env
-MATCH_REPORT_EVERY = int(os.environ.get('MATCH_REPORT_EVERY', 200))  # trip updates between match-rate summaries
 STALE_AFTER_S = int(os.environ.get('STALE_AFTER_S', 300))  # a position reported longer ago no longer says where the bus is
 MOVING_MIN_KMH = float(os.environ.get('MOVING_MIN_KMH', 3))  # GPS speed is either 0 or a real speed; this ignores jitter
 
@@ -67,17 +71,81 @@ def with_vehicle_state(r: dict) -> dict:
 
 
 def with_names(timetable: Timetable, stop_names: dict[str, str], r: dict) -> dict:
-    """Add the public line name, destination and stop names to a vehicle position or trip update (None when unknown).
+    """Add the public line name, direction, destination and stop names to a vehicle position or trip update (None when unknown).
 
     A vehicle position has one stop (`stop_id`); a trip update has a list of upcoming `stops`, each gets its name.
     """
     trip = timetable.get(r['trip_id'])  # not match_trip: frequency trips have a line and destination too
-    named = {**r, 'line': trip.line if trip else None, 'headsign': trip.headsign if trip else None}
+    named = {**r, 'line': trip.line if trip else None, 'direction': trip.direction if trip else None,
+             'headsign': trip.headsign if trip else None}
     if 'stop_id' in r:
         named['stop_name'] = stop_names.get(r['stop_id'])
     if 'stops' in r:
         named['stops'] = [{**s, 'stop_name': stop_names.get(s['stop_id'])} for s in r['stops']]
     return named
+
+
+def detect_arrivals(previous: dict | None, r: dict) -> tuple[dict | None, list[dict]]:
+    """Find the stops a bus actually arrived at since its previous trip update.
+
+    A stop drops off the trip update's list of upcoming stops when the bus gets there, so every stop still listed last
+    time but missing now was reached in between.
+    We time it at this update; `window_s` says how much earlier it could have been.
+
+    `previous` is the state returned for this bus's previous trip update (None for its first one).
+    Returns the state to keep for the next update and the arrivals found.
+    """
+    if r['match'] != 'exact' or not r['stops']:
+        # A frequency trip's id is shared by all its runs, so the feed lists two runs of one bus under one id
+        return None, []
+    trip = {k: r[k] for k in ('trip_id', 'start_date', 'route_id', 'direction', 'line', 'headsign')}
+    current = {**trip, 'feed_ts': r['feed_ts'], 'stops': r['stops']}
+    if previous is None:
+        return current, []
+    first = r['stops'][0]['stop_sequence']
+    if (previous['trip_id'], previous['start_date']) == (r['trip_id'], r['start_date']):
+        if first < previous['stops'][0]['stop_sequence']:
+            return previous, []  # the feed briefly lists a stop again that the bus already reached
+    elif (previous['route_id'], previous['direction'], previous['start_date']) != (r['route_id'], r['direction'], r['start_date']):
+        return current, []  # a new run: nothing to compare with yet
+    # Same trip, or CTP re-matched the bus mid-route to another trip of the same line and direction: the run carries on.
+    # A new run in the same direction starts from an earlier stop, so it finds nothing passed and just starts over.
+    window_s = r['feed_ts'] - previous['feed_ts']
+    arrivals = []
+    for s in previous['stops']:
+        if s['stop_sequence'] < first:
+            delay = r['feed_ts'] - s['scheduled_arrival'] if s['scheduled_arrival'] else None
+            arrivals.append({
+                'vehicle_id': r['vehicle_id'], **{k: previous[k] for k in trip},  # the trip the stop was last listed under
+                'stop_sequence': s['stop_sequence'], 'stop_id': s['stop_id'], 'stop_name': s['stop_name'],
+                'arrived_at': r['feed_ts'], 'window_s': window_s,
+                'scheduled_arrival': s['scheduled_arrival'], 'delay': delay,
+            })
+    return current, arrivals
+
+
+def find_arrivals(r: dict, state: State) -> list[dict]:
+    """detect_arrivals with its state kept by Quix: `state` belongs to the message key, i.e. to this bus."""
+    current, arrivals = detect_arrivals(state.get('last_update'), r)
+    if current is None:
+        state.delete('last_update')
+    else:
+        state.set('last_update', current)
+    return arrivals
+
+
+def predict_arrivals(r: dict) -> dict:
+    """Our own prediction of when the bus arrives at each of its upcoming stops, in the same shape as trip_delays.
+
+    For now it copies CTP's prediction (CTP keeps the bus's current delay for all its remaining stops);
+    our own model replaces that one line. The delay is recomputed from whatever we predict.
+    """
+    stops = []
+    for s in r['stops']:
+        predicted = s['arrival_time']  # TODO: CTP's prediction
+        delay = predicted - s['scheduled_arrival'] if predicted and s['scheduled_arrival'] else None
+        stops.append({**s, 'arrival_time': predicted, 'delay': delay})
+    return {**r, 'stops': stops}
 
 
 def show_position(r: dict) -> None:
@@ -94,10 +162,11 @@ def show_trip_update(r: dict) -> None:
     delay = f"delay {nxt['delay'] / 60:+.1f} min" if nxt and nxt['delay'] is not None else "delay ?"
     print(f"[trip]     bus {r['vehicle_id']:<4} line {r['line'] or '?':<4} → {r['headsign'] or '?'}: {eta}, {delay} ({r['match']}), {len(r['stops'])} stops left")
 
-    match_counts[r['match']] += 1
-    total = match_counts.total()
-    if total % MATCH_REPORT_EVERY == 0:
-        print(f"[match]    {total} trip updates: " + ", ".join(f"{k} {v / total:.0%}" for k, v in match_counts.most_common()))
+
+def show_arrival(r: dict) -> None:
+    delay = f"delay {r['delay'] / 60:+.1f} min" if r['delay'] is not None else "delay ?"
+    print(f"[arrival]  bus {r['vehicle_id']:<4} line {r['line'] or '?':<4} → {r['headsign'] or '?'}: "
+          f"reached #{r['stop_sequence']} '{r['stop_name'] or r['stop_id']}', {delay} (within {r['window_s']}s)")
 
 def write_positions_to_db(r: dict) -> None:
     pass
@@ -134,6 +203,15 @@ def main() -> None:
     trip_updates = trip_updates.update(write_trip_updates_to_db)
     # Publish the enriched records for the next layers; the message key (vehicle_id) is kept
     _ = trip_updates.to_topic(app.topic('trip_delays', key_serializer='str', value_serializer='json'))
+
+    # A branch with our own predictions for the same buses and stops, in the same shape as trip_delays
+    our_trip_updates = trip_updates.apply(predict_arrivals)
+    _ = our_trip_updates.to_topic(app.topic('our_trip_delays', key_serializer='str', value_serializer='json'))
+
+    # A branch of the enriched trip updates: each update gives zero, one or more arrivals, one message each
+    arrivals = trip_updates.apply(find_arrivals, stateful=True, expand=True)
+    arrivals = arrivals.update(show_arrival)
+    _ = arrivals.to_topic(app.topic('stop_arrivals', key_serializer='str', value_serializer='json'))
 
     app.run()  # runs every dataframe registered above
 
