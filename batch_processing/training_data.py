@@ -58,6 +58,7 @@ CSV_SCHEMA = StructType(
 
 
 def _require_columns(data: DataFrame, required: tuple[str, ...], source: str) -> None:
+    """Raise a clear error if the input DataFrame lacks any required columns."""
     missing_columns = sorted(set(required) - set(data.columns))
     if missing_columns:
         raise ValueError(f"{source} is missing required columns: {missing_columns}")
@@ -66,12 +67,14 @@ def _require_columns(data: DataFrame, required: tuple[str, ...], source: str) ->
 def _build_ctp_training_rows(
     trip_updates: DataFrame, vehicle_positions: DataFrame
 ) -> DataFrame:
+    """Join CTP trip updates to vehicle positions and their next-stop arrivals."""
     _require_columns(trip_updates, TRIP_UPDATE_COLUMNS, "Trip-update Delta table")
     _require_columns(vehicle_positions, POSITION_COLUMNS, "Vehicle-position Delta table")
 
     updates = trip_updates.withColumn(
         "snapshot_time_epoch", F.col("timestamp").cast(LongType())
     ).select(*TRIP_UPDATE_COLUMNS, "snapshot_time_epoch")
+    
     snapshot_identity = (
         "route_id",
         "vehicle_id",
@@ -81,13 +84,16 @@ def _build_ctp_training_rows(
         "snapshot_time_epoch",
     )
 
-    position_events = vehicle_positions.select(
+    position_events = vehicle_positions.select( # just gave aliases
         "route_id",
         "vehicle_id",
         F.col("timestamp").cast(LongType()).alias("position_timestamp"),
         F.col("velocity").cast(DoubleType()).alias("position_velocity"),
     )
-    speed_matches = updates.alias("u").join(
+    
+    #Match each update to earlier positions for the same route and vehicle in order to find out the speed with which the vehicle come (we will keep only the positions with known speed).
+    #Uses a simple inner join
+    speed_matches = updates.alias("u").join( 
         position_events.alias("p"),
         (
             (F.col("u.route_id") == F.col("p.route_id"))
@@ -97,20 +103,25 @@ def _build_ctp_training_rows(
         ),
         how="inner",
     )
+    
+    #Remember, we want to obtained the most recent match. 
+    #We will partition the speed matches using the columns established in snapshot_identity: the route, the vehicle etc. 
     nearest_speed_window = Window.partitionBy(
         *[F.col(f"u.{column}") for column in snapshot_identity]
     ).orderBy(F.col("p.position_timestamp").desc())
+    
     with_speed = (
         speed_matches.withColumn(
             "_position_rank", F.row_number().over(nearest_speed_window)
         )
-        .filter(F.col("_position_rank") == 1)
+        .filter(F.col("_position_rank") == 1) # get the first match (most recent)
         .select(
             *[F.col(f"u.{column}").alias(column) for column in updates.columns],
             F.col("p.position_velocity").alias("velocity"),
         )
     )
 
+    #We want to identify when the vechile stopped (AFTER the trip update)
     stopped_positions = vehicle_positions.filter(F.col("is_stopped")).select(
         "route_id",
         "vehicle_id",
@@ -127,6 +138,7 @@ def _build_ctp_training_rows(
         ),
         how="inner",
     )
+    #If there are multiple matches, order them so the first is the earliest arrival.
     earliest_arrival_window = Window.partitionBy(
         *[F.col(f"u.{column}") for column in snapshot_identity]
     ).orderBy(F.col("p.actual_arrival_epoch"))
@@ -168,6 +180,7 @@ def read_input(
 
 
 def prepare_training_rows(source: DataFrame) -> tuple[DataFrame, int]:
+    """Drop incomplete rows and derive ETA seconds and ETA-error labels."""
     _require_columns(source, REQUIRED_COLUMNS, "Training input")
 
     usable_condition = F.lit(True)
@@ -198,6 +211,7 @@ def prepare_training_rows(source: DataFrame) -> tuple[DataFrame, int]:
 def _chronological_split_with_counts(
     data: DataFrame,
 ) -> tuple[DataFrame, DataFrame, int, int]:
+    """Split rows at the 80th-percentile timestamp"""
     cutoffs = data.approxQuantile("snapshot_time_epoch", [0.8], 0.0)
     if not cutoffs:
         raise ValueError("Cannot split training data: no prediction timestamps were found.")
@@ -215,5 +229,6 @@ def _chronological_split_with_counts(
 
 
 def chronological_split(data: DataFrame) -> tuple[DataFrame, DataFrame]:
+    """Return chronological training and test DataFrames"""
     train, test, _, _ = _chronological_split_with_counts(data)
     return train, test
