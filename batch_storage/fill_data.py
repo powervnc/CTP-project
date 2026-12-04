@@ -8,36 +8,58 @@ import threading
 
 
 def write_trip_updates(spark, trip_update_consumer, trip_update_schema, trip_update_path):
-    for msg in trip_update_consumer: 
-        print("Hi")
-        content = msg.value
-        df = spark.createDataFrame(((
-            int(content["route_id"]),
-            int(content["vehicle_id"]),
-            int(content["stops"][0]["stop_id"]),
-            int(content["stops"][0]["arrival_time"]),
-            int(len(content["stops"])),
-            int(content["ts"])
-        ),), trip_update_schema)
-        df.write.format("delta").mode("append").save(trip_update_path)
+    '''
+    Read trip updates from Kafka and append them to Delta in BATCHES. 
+    We commit the Kafka offsets only after the batch was successfully written
+    '''
+    while True:
+        messages_by_partition = trip_update_consumer.poll(timeout_ms=1000, max_records=1000) # poll just gets all the unread messages from kafka
+        rows = []
+        for messages in messages_by_partition.values(): #grab each unread message and add it to a list in order to create a single data frame. 
+            for msg in messages:
+                content = msg.value
+                rows.append((
+                    int(content["route_id"]),
+                    int(content["vehicle_id"]),
+                    int(content["stops"][0]["stop_id"]),
+                    int(content["stops"][0]["arrival_time"]),
+                    int(len(content["stops"])),
+                    int(content["ts"])
+                ))
+
+        if rows:
+            df = spark.createDataFrame(rows, trip_update_schema)
+            df.write.format("delta").mode("append").save(trip_update_path)
+            trip_update_consumer.commit() # tell kafka where to resume next
 
 
 def write_vehicle_positions(spark, vehicle_position_consumer, vehicle_position_schema, vehicle_position_path):
-    for msg in vehicle_position_consumer:
-        print("hi")
-        content = msg.value
-        df = spark.createDataFrame(((
-            int(content["route_id"]),
-            int(content["vehicle_id"]),
-            int(content["stop_id"]),
-            content["status"] == "STOPPED_AT",
-            float(content["lat"]),
-            float(content["lon"]),
-            float(content["bearing"]),
-            int(float(content["speed_ms"])),
-            int(content["ts"])
-        ),), vehicle_position_schema)
-        df.write.format("delta").mode("append").save(vehicle_position_path)
+    '''
+    Read trip updates from Kafka and append them to Delta in batches. 
+    We commit the Kafka offsets only after the batch was successfully written
+    '''
+    while True:
+        messages_by_partition = vehicle_position_consumer.poll(timeout_ms=1000, max_records=1000)
+        rows = []
+        for messages in messages_by_partition.values():
+            for msg in messages:
+                content = msg.value
+                rows.append((
+                    int(content["route_id"]),
+                    int(content["vehicle_id"]),
+                    int(content["stop_id"]),
+                    content["status"] == "STOPPED_AT",
+                    float(content["lat"]),
+                    float(content["lon"]),
+                    float(content["bearing"]),
+                    int(float(content["speed_ms"])),
+                    int(content["ts"])
+                ))
+
+        if rows:
+            df = spark.createDataFrame(rows, vehicle_position_schema)
+            df.write.format("delta").mode("append").save(vehicle_position_path)
+            vehicle_position_consumer.commit()
 
 
 def parseData(buf):
@@ -104,12 +126,14 @@ def main():
         "trip_updates", 
         bootstrap_servers=bootstrap_servers,
         group_id="group", 
+        enable_auto_commit=False,
         value_deserializer=lambda msg: json.loads(msg.decode("utf-8"))
     ) 
     vehicle_position_consumer = KafkaConsumer(
         "vehicle_positions", 
         bootstrap_servers=bootstrap_servers,
         group_id="group", 
+        enable_auto_commit=False,
         value_deserializer=lambda msg: json.loads(msg.decode("utf-8"))
     )
  

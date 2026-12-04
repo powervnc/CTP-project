@@ -26,7 +26,7 @@ uv run fill_data.py
 
 | File                              | Role                                                                 |
 |-----------------------------------|----------------------------------------------------------------------|
-| `fill_data.py` (will be replaced) | Fills the datalake with the data in file `initial_data.txt`          |
+| `fill_data.py` (will be replaced) | Fills the datalake with the data originating from the Kafka topics trip_updates and vehicle_positions. |
 
 ## Dependencies
 
