@@ -13,10 +13,14 @@ Step 4: detect when buses actually arrived at stops: a stop drops off a bus's tr
 Step 5: our own arrival predictions, published to the `our_trip_delays` topic in the same shape as `trip_delays`,
     so both can be shown and scored the same way. For now they copy CTP's predictions.
 """
-import os
+
+import datetime
+import os, time, threading
 from collections import Counter
 from functools import partial
 from zoneinfo import ZoneInfo
+
+import psycopg2
 
 from quixstreams import Application, State
 
@@ -34,6 +38,7 @@ MOVING_MIN_KMH = float(os.environ.get('MOVING_MIN_KMH', 3))  # GPS speed is eith
 match_counts: Counter[str] = Counter()  # how trip updates were matched to the timetable, for the summary line
 
 DB_CONNECTION = connect() # connection to the analythical database
+arrival_accumulator = [dict(), dict()];
 
 def with_delays(timetable: Timetable, tz: ZoneInfo, r: dict) -> dict:
     """Add each stop's scheduled arrival and delay (seconds, positive = late) to a trip update.
@@ -168,12 +173,67 @@ def show_arrival(r: dict) -> None:
     print(f"[arrival]  bus {r['vehicle_id']:<4} line {r['line'] or '?':<4} → {r['headsign'] or '?'}: "
           f"reached #{r['stop_sequence']} '{r['stop_name'] or r['stop_id']}', {delay} (within {r['window_s']}s)")
 
-def write_positions_to_db(r: dict) -> None:
-    pass
+
+def accumulate_arrival(r: dict, accumulator: dict):
+    route_id = int(r['route_id'])
+    if route_id not in accumulator:
+        accumulator[route_id] = dict()
+        accumulator[route_id]['name'] = r['line']
+    stop_id = int(r['stop_id'])
+    if stop_id not in accumulator[route_id]:
+        accumulator[route_id][stop_id] = (r['delay'], 1, r['stop_name']) if r['delay'] is not None else (0, 0, r['stop_name'])
+    elif r['delay'] is not None:
+        accumulator[route_id][stop_id] = (accumulator[route_id][stop_id][0] + r['delay'], accumulator[route_id][stop_id][1] + 1, r['stop_name'])
 
 
-def write_trip_updates_to_db(r: dict) -> None:
-    pass
+def accumulate_their_arrival(r: dict):
+    global arrival_accumulator
+    accumulate_arrival(r, arrival_accumulator[0])
+
+
+def accumulate_our_arrival(r: dict):
+    global arrival_accumulator
+    accumulate_arrival(r, arrival_accumulator[1])
+
+
+def update_database_for_day(datestr: str):
+    global arrival_accumulator
+    with DB_CONNECTION.cursor() as cur:
+        for accumulator, delay_table_str in ((arrival_accumulator[0], "delay"), (arrival_accumulator[1], "our_delay")):
+            print(len(accumulator))
+            for route_id in accumulator:
+                cur.execute("SELECT 1 FROM route WHERE id=%s", (route_id,))
+                if cur.fetchone() is None:
+                    cur.execute("INSERT INTO route(id, name) VALUES(%s, %s)", (route_id, accumulator[route_id]['name']))
+                    cur.execute("SELECT * FROM route WHERE id=%s", (route_id,))
+                for stop_id in accumulator[route_id]:
+                    stop_info = accumulator[route_id][stop_id]
+                    if stop_id == 'name':
+                        continue
+                    cur.execute("SELECT 1 FROM stop WHERE id=%s", (stop_id,))
+                    if cur.fetchone() is None:
+                        cur.execute("INSERT INTO stop(id, name) VALUES(%s, %s)", (stop_id, stop_info[2]))
+                    delay = stop_info[0] / stop_info[1] if stop_info[1] != 0 else 0
+                    cur.execute(f"INSERT INTO {delay_table_str}(date, delay, rid, sid) VALUES(%s, %s, %s, %s) " + 
+                                 "ON CONFLICT (rid, sid, date) DO UPDATE SET delay=%s", (datestr, delay, route_id, stop_id, delay));
+                    accumulator[route_id][stop_id] = (0, 0, stop_info[2])
+            DB_CONNECTION.commit()
+
+
+def update_database_daily():
+    update_database_for_day(str(datetime.date.today()))
+    threading.Timer(24 * 3600, update_database_daily).start()
+
+
+def update_database():
+    global arrival_accumulator
+    with DB_CONNECTION.cursor() as cur:
+        cur.execute("SELECT 1 FROM delay")
+        if cur.fetchone() is None:
+            for prev_date in (datetime.date.today() - datetime.timedelta(n + 1) for n in range(6)):
+                update_database_for_day(str(prev_date))
+
+    update_database_daily()
 
 
 def main() -> None:
@@ -192,7 +252,6 @@ def main() -> None:
     positions = positions.apply(with_vehicle_state)
     positions = positions.apply(partial(with_names, timetable, stop_names))
     positions = positions.update(show_position)
-    positions = positions.update(write_positions_to_db)
     # Publish the enriched positions for the next layers; the message key (vehicle_id) is kept
     _ = positions.to_topic(app.topic('vehicle_states', key_serializer='str', value_serializer='json'))
 
@@ -200,7 +259,6 @@ def main() -> None:
     trip_updates = trip_updates.apply(partial(with_delays, timetable, tz))
     trip_updates = trip_updates.apply(partial(with_names, timetable, stop_names))
     trip_updates = trip_updates.update(show_trip_update)
-    trip_updates = trip_updates.update(write_trip_updates_to_db)
     # Publish the enriched records for the next layers; the message key (vehicle_id) is kept
     _ = trip_updates.to_topic(app.topic('trip_delays', key_serializer='str', value_serializer='json'))
 
@@ -211,7 +269,11 @@ def main() -> None:
     # A branch of the enriched trip updates: each update gives zero, one or more arrivals, one message each
     arrivals = trip_updates.apply(find_arrivals, stateful=True, expand=True)
     arrivals = arrivals.update(show_arrival)
+    arrivals = arrivals.update(accumulate_their_arrival)
+    # should also accumulate ours as well, but for that we need some stuff
     _ = arrivals.to_topic(app.topic('stop_arrivals', key_serializer='str', value_serializer='json'))
+
+    threading.Timer(3600, update_database).start()
 
     app.run()  # runs every dataframe registered above
 
