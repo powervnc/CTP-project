@@ -14,13 +14,10 @@ Step 5: our own arrival predictions, published to the `our_trip_delays` topic in
     so both can be shown and scored the same way. For now they copy CTP's predictions.
 """
 
-import datetime
-import os, time, threading
+import os, threading, datetime
 from collections import Counter
 from functools import partial
 from zoneinfo import ZoneInfo
-
-import psycopg2
 
 from quixstreams import Application, State
 
