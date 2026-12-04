@@ -50,6 +50,13 @@ services:
       KAFKA_BOOTSTRAP_SERVERS: broker:19092
     ports:
       - 8080:8080
+  # The model stoted inside the batch layer
+  model-server:
+    build: batch_storage/
+    command: ["run", "--no-sync", "python", "-m", "batch_processing.model_server"]
+    volumes:
+      - delta-data:/opt/spark/work-dir/data:ro
+      - ./batch_processing:/opt/spark/work-dir/batch_processing:ro
 
   # Real-time processing layer:
   #   trip_updates + static timetable -> trip_delays
@@ -57,10 +64,13 @@ services:
   realtime-processing:
     build: realtime_processing/
     depends_on:
+      model-server:
+        condition: service_started
       broker:
         condition: service_healthy
     environment:
       KAFKA_BOOTSTRAP_SERVERS: broker:19092
+      ETA_MODEL_URL: http://model-server:8080/model
       STALE_AFTER_S: 300  # a vehicle position reported longer ago than this counts as stale
       MOVING_MIN_KMH: 3  # slower than this counts as stopped
 

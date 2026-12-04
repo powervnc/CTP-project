@@ -6,12 +6,16 @@ from fill_data import write_trip_updates, write_vehicle_positions
 
 
 class BatchWriteTests(unittest.TestCase):
-    def assert_batch_write(self, writer, message, expected_rows):
+    def assert_batch_write(self, writer, message, expected_rows, extra_message=None):
         """Verify that unread Kafka messages are written in a single batch."""
         messages = [
             SimpleNamespace(value={**message, "ts": timestamp})
             for timestamp in (100, 101, 102)
         ]
+        messages.insert(1, SimpleNamespace(value={**message, "trip_id": "", "ts": 100}))
+        messages.insert(2, SimpleNamespace(value={**message, "vehicle_id": "invalid", "ts": 100}))
+        if extra_message is not None:
+            messages.append(SimpleNamespace(value=extra_message))
         consumer = Mock()
         # The mock raises StopIteration after returning both poll results.
         consumer.poll.side_effect = [{}, {0: messages}]
@@ -34,16 +38,31 @@ class BatchWriteTests(unittest.TestCase):
         message = {
             "route_id": "1",
             "vehicle_id": "2",
-            "stops": [{"stop_id": "3", "arrival_time": 200}],
+            "trip_id": "run-1",
+            "start_date": "20261204",
+            "stops": [{"stop_id": "3", "stop_sequence": 0, "arrival_time": 200}],
         }
-        expected_rows = [(1, 2, 3, 200, 1, timestamp) for timestamp in (100, 101, 102)]
-        self.assert_batch_write(write_trip_updates, message, expected_rows)
+        expected_rows = [
+            (1, 2, 3, 200, 1, timestamp, "run-1", "20261204", 0)
+            for timestamp in (100, 101, 102)
+        ]
+        update_without_eta = {
+            **message,
+            "ts": 103,
+            "stops": [{**message["stops"][0], "arrival_time": None}],
+        }
+        self.assert_batch_write(
+            write_trip_updates, message, expected_rows, extra_message=update_without_eta
+        )
 
     def test_vehicle_positions_write_one_batch(self):
         message = {
             "route_id": "1",
             "vehicle_id": "2",
+            "trip_id": "run-1",
+            "start_date": "20261204",
             "stop_id": "3",
+            "stop_sequence": 0,
             "status": "STOPPED_AT",
             "lat": 46.5,
             "lon": 23.5,
@@ -51,7 +70,7 @@ class BatchWriteTests(unittest.TestCase):
             "speed_ms": 4.5,
         }
         expected_rows = [
-            (1, 2, 3, True, 46.5, 23.5, 90.0, 4, timestamp)
+            (1, 2, 3, True, 46.5, 23.5, 90.0, 4, timestamp, "run-1", "20261204", 0)
             for timestamp in (100, 101, 102)
         ]
         self.assert_batch_write(write_vehicle_positions, message, expected_rows)

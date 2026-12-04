@@ -27,17 +27,18 @@ FEATURE_COLUMNS = (
     "velocity",
 )
 LABEL_COLUMN = "eta_error_seconds"
+TRIP_KEY = ("route_id", "vehicle_id", "trip_id", "start_date")
 TRIP_UPDATE_COLUMNS = (
-    "route_id",
-    "vehicle_id",
+    *TRIP_KEY,
+    "stop_sequence",
     "next_stop_id",
     "eta",
     "stops_left",
     "timestamp",
 )
 POSITION_COLUMNS = (
-    "route_id",
-    "vehicle_id",
+    *TRIP_KEY,
+    "stop_sequence",
     "stop_id",
     "is_stopped",
     "velocity",
@@ -71,95 +72,59 @@ def _build_ctp_training_rows(
     _require_columns(trip_updates, TRIP_UPDATE_COLUMNS, "Trip-update Delta table")
     _require_columns(vehicle_positions, POSITION_COLUMNS, "Vehicle-position Delta table")
 
-    updates = trip_updates.withColumn(
-        "snapshot_time_epoch", F.col("timestamp").cast(LongType())
-    ).select(*TRIP_UPDATE_COLUMNS, "snapshot_time_epoch")
-    
+    updates = trip_updates.select(
+        *TRIP_UPDATE_COLUMNS, F.col("timestamp").cast(LongType()).alias("snapshot_time_epoch")
+    )
     snapshot_identity = (
-        "route_id",
-        "vehicle_id",
+        *TRIP_KEY,
+        "stop_sequence",
         "next_stop_id",
         "eta",
         "stops_left",
         "snapshot_time_epoch",
     )
-
-    position_events = vehicle_positions.select( # just gave aliases
-        "route_id",
-        "vehicle_id",
+    
+    position_events = vehicle_positions.select(
+        *TRIP_KEY,
         F.col("timestamp").cast(LongType()).alias("position_timestamp"),
         F.col("velocity").cast(DoubleType()).alias("position_velocity"),
     )
-    
     #Match each update to earlier positions for the same route and vehicle in order to find out the speed with which the vehicle come (we will keep only the positions with known speed).
     #Uses a simple inner join
-    speed_matches = updates.alias("u").join( 
-        position_events.alias("p"),
-        (
-            (F.col("u.route_id") == F.col("p.route_id"))
-            & (F.col("u.vehicle_id") == F.col("p.vehicle_id"))
-            & (F.col("p.position_timestamp") <= F.col("u.snapshot_time_epoch"))
-            & F.col("p.position_velocity").isNotNull()
-        ),
-        how="inner",
+    speed_matches = updates.join(position_events, list(TRIP_KEY)).filter(
+        F.col("position_timestamp") <= F.col("snapshot_time_epoch")
     )
     
-    #Remember, we want to obtained the most recent match. 
-    #We will partition the speed matches using the columns established in snapshot_identity: the route, the vehicle etc. 
-    nearest_speed_window = Window.partitionBy(
-        *[F.col(f"u.{column}") for column in snapshot_identity]
-    ).orderBy(F.col("p.position_timestamp").desc())
-    
+    # Partition by the snapshot identity -> get the most recent speed match
+    nearest_speed_window = Window.partitionBy(*snapshot_identity).orderBy(
+        F.col("position_timestamp").desc()
+    )
     with_speed = (
-        speed_matches.withColumn(
-            "_position_rank", F.row_number().over(nearest_speed_window)
-        )
-        .filter(F.col("_position_rank") == 1) # get the first match (most recent)
-        .select(
-            *[F.col(f"u.{column}").alias(column) for column in updates.columns],
-            F.col("p.position_velocity").alias("velocity"),
-        )
+        speed_matches.withColumn("_position_rank", F.row_number().over(nearest_speed_window))
+        .filter(F.col("_position_rank") == 1)  # get the 1st match 
+        .withColumnRenamed("position_velocity", "velocity")
     )
 
     #We want to identify when the vechile stopped (AFTER the trip update)
+    stop_visit_key = [*TRIP_KEY, "stop_sequence", "next_stop_id"]
     stopped_positions = vehicle_positions.filter(F.col("is_stopped")).select(
-        "route_id",
-        "vehicle_id",
-        "stop_id",
+        *TRIP_KEY,
+        "stop_sequence",
+        F.col("stop_id").alias("next_stop_id"),
         F.col("timestamp").cast(LongType()).alias("actual_arrival_epoch"),
     )
-    arrival_matches = with_speed.alias("u").join(
-        stopped_positions.alias("p"),
-        (
-            (F.col("u.route_id") == F.col("p.route_id"))
-            & (F.col("u.vehicle_id") == F.col("p.vehicle_id"))
-            & (F.col("u.next_stop_id") == F.col("p.stop_id"))
-            & (F.col("p.actual_arrival_epoch") > F.col("u.snapshot_time_epoch"))
-        ),
-        how="inner",
+    arrival_matches = with_speed.join(stopped_positions, stop_visit_key).filter(
+        F.col("actual_arrival_epoch") > F.col("snapshot_time_epoch")
     )
-    #If there are multiple matches, order them so the first is the earliest arrival.
-    earliest_arrival_window = Window.partitionBy(
-        *[F.col(f"u.{column}") for column in snapshot_identity]
-    ).orderBy(F.col("p.actual_arrival_epoch"))
-    output_columns = (
-        "snapshot_time_epoch",
-        "route_id",
-        "vehicle_id",
-        "next_stop_id",
-        "eta",
-        "stops_left",
-        "velocity",
+
+    # If there are multiple matches, order them so the first is the earliest arrival.
+    earliest_arrival_window = Window.partitionBy(*snapshot_identity).orderBy(
+        F.col("actual_arrival_epoch")
     )
     return (
-        arrival_matches.withColumn(
-            "_arrival_rank", F.row_number().over(earliest_arrival_window)
-        )
+        arrival_matches.withColumn("_arrival_rank", F.row_number().over(earliest_arrival_window))
         .filter(F.col("_arrival_rank") == 1)
-        .select(
-            *[F.col(f"u.{column}").alias(column) for column in output_columns],
-            F.col("p.actual_arrival_epoch").alias("actual_arrival_epoch"),
-        )
+        .select(*REQUIRED_COLUMNS)
     )
 
 

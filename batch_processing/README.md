@@ -67,6 +67,11 @@ Use `--input` for the source path and `--output` for the model directory.
 | `delta` | Delta table containing the training columns |
 | `ctp-delta` | Data directory containing `trip_update/` and `position/` Delta tables |
 
+## Fetch the latest model
+
+Start the internal HTTP service with `docker compose up -d --build model-server`. Use `GET http://model-server:8080/model` returns the latest model's coefficients, intercept, and training timestamp.
+
+
 ## Code layout
 
 | File | Role |
@@ -77,9 +82,3 @@ Use `--input` for the source path and `--output` for the model directory.
 | `test_train_arrival_delay.py` | Tests for training and data preparation (to be improved)|
 | `sample_training_data.csv` | Example input data| 
 
-
-# TBD 
-- periodically train the model using a script (try to avoid retraining with the same data)
-- refactor code 
-- improve the model
-- currently the model is saved in a file inside the container (see if this is enough)

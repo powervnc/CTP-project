@@ -19,7 +19,7 @@ def parse_args() -> argparse.Namespace:
         help="Training file/table path, or Delta data root for ctp-delta",
     )
     parser.add_argument("--format", choices=("csv", "delta", "ctp-delta"), default="csv") # ctp-delta is the args we will use for our project, csv and the other is for testing purposes 
-    parser.add_argument("--output", required=True, help="New directory for this model run")
+    parser.add_argument("--output", required=True, help="Directory for the model")
     args = parser.parse_args()
     return args
 

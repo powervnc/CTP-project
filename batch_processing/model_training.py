@@ -3,6 +3,7 @@
 import json # in order to save in metrics.json
 from datetime import datetime, timezone # record when the model was trained
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from pyspark.ml import Pipeline, PipelineModel
 from pyspark.ml.feature import VectorAssembler
@@ -26,6 +27,15 @@ else:
     )
 
 
+def load_model(
+    output_path: Path = Path("data/models/arrival-eta-error-current"),
+) -> PipelineModel:
+    model_path = output_path / "model"
+    if not model_path.is_dir():
+        raise FileNotFoundError(f"No saved ETA correction model found at {model_path}")
+    return PipelineModel.load(str(model_path))
+
+
 def evaluate(model: PipelineModel, test: DataFrame) -> dict[str, float]:
     predictions = model.transform(test)
     metrics = predictions.agg(
@@ -39,9 +49,6 @@ def evaluate(model: PipelineModel, test: DataFrame) -> dict[str, float]:
 
 
 def train(source: DataFrame, output_path: Path) -> dict[str, object]:
-    if output_path.exists():
-        raise FileExistsError(f"Output directory already exists: {output_path}")
-
     prepared, dropped_rows = prepare_training_rows(source)
     prepared.persist()
     try:
@@ -66,8 +73,8 @@ def train(source: DataFrame, output_path: Path) -> dict[str, object]:
         model = pipeline.fit(train_rows)
         metrics = evaluate(model, test_rows)
 
-        output_path.mkdir(parents=True)
-        model.write().save(str(output_path / "model"))
+        output_path.mkdir(parents=True, exist_ok=True)
+        model.write().overwrite().save(str(output_path / "model"))
         summary: dict[str, object] = {
             "model_type": "pyspark.ml.regression.LinearRegression",
             "features": list(FEATURE_COLUMNS),
@@ -82,6 +89,16 @@ def train(source: DataFrame, output_path: Path) -> dict[str, object]:
         with (output_path / "metrics.json").open("w", encoding="utf-8") as file:
             json.dump(summary, file, indent=2)
             file.write("\n")
+        regression = model.stages[-1] # should be changed once we increase the complexity of the model 
+        model_parameters = {
+            "coefficients": dict(zip(FEATURE_COLUMNS, map(float, regression.coefficients), strict=True)),
+            "intercept": float(regression.intercept),
+            "trained_at_utc": summary["trained_at_utc"],
+        }
+        with TemporaryDirectory(dir=output_path) as temporary_directory:
+            staged_model = Path(temporary_directory) / "model.json"
+            staged_model.write_text(json.dumps(model_parameters, allow_nan=False) + "\n", encoding="utf-8")
+            staged_model.replace(output_path / "model.json")
         return summary
     finally:
         prepared.unpersist()

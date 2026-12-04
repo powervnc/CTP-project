@@ -14,6 +14,8 @@ from pyspark.sql.types import (
     DoubleType,
     LongType,
     ShortType,
+    IntegerType,
+    StringType,
     StructField,
     StructType,
 )
@@ -34,6 +36,9 @@ TRIP_UPDATE_SCHEMA = StructType(
         StructField("eta", LongType(), False),
         StructField("stops_left", ByteType(), False),
         StructField("timestamp", LongType(), False),
+        StructField("trip_id", StringType(), False),
+        StructField("start_date", StringType(), False),
+        StructField("stop_sequence", IntegerType(), False),
     ]
 )
 VEHICLE_POSITION_SCHEMA = StructType(
@@ -47,6 +52,9 @@ VEHICLE_POSITION_SCHEMA = StructType(
         StructField("bearing", DoubleType(), False),
         StructField("velocity", ShortType(), False),
         StructField("timestamp", LongType(), False),
+        StructField("trip_id", StringType(), False),
+        StructField("start_date", StringType(), False),
+        StructField("stop_sequence", IntegerType(), False),
     ]
 )
 
@@ -69,21 +77,28 @@ class CtpBatchTrainingRowsTests(unittest.TestCase):
     def test_builds_eta_error_rows_from_batch_tables(self) -> None:
         trip_updates = self.spark.createDataFrame(
             [
-                (20, 101, 70, 150, 3, 100),
-                (20, 101, 70, 155, 2, 110),
-                (20, 101, 70, 165, 2, 120),
-                (20, 101, 70, 170, 1, 130),
+                (20, 101, 70, 150, 3, 100, "trip-a", "20261204", 7),
+                (20, 101, 70, 155, 2, 110, "trip-a", "20261204", 7),
+                (20, 101, 70, 165, 2, 120, "trip-a", "20261204", 7),
+                (20, 101, 70, 170, 1, 130, "trip-a", "20261204", 7),
+                (20, 101, 70, 180, 1, 165, "trip-a", "20261204", 7),
+                (20, 101, 72, 190, 1, 175, "trip-a", "20261204", 8),
             ],
             TRIP_UPDATE_SCHEMA,
         )
         vehicle_positions = self.spark.createDataFrame(
             [
-                (20, 101, 69, False, 46.0, 23.0, 90.0, 5, 90),
-                (20, 101, 69, False, 46.0, 23.0, 90.0, 4, 100),
-                (20, 101, 69, False, 46.0, 23.0, 90.0, 3, 110),
-                (20, 101, 69, False, 46.0, 23.0, 90.0, 2, 120),
-                (20, 101, 69, False, 46.0, 23.0, 90.0, 1, 130),
-                (20, 101, 70, True, 46.0, 23.0, 0.0, 0, 160),
+                (20, 101, 69, False, 46.0, 23.0, 90.0, 5, 90, "trip-a", "20261204", 6),
+                (20, 101, 69, False, 46.0, 23.0, 90.0, 4, 100, "trip-a", "20261204", 6),
+                (20, 101, 69, False, 46.0, 23.0, 90.0, 3, 110, "trip-a", "20261204", 6),
+                (20, 101, 69, False, 46.0, 23.0, 90.0, 2, 120, "trip-a", "20261204", 6),
+                (20, 101, 69, False, 46.0, 23.0, 90.0, 1, 130, "trip-a", "20261204", 6),
+                (20, 101, 70, True, 46.0, 23.0, 0.0, 0, 135, "trip-a", "20261204", 9),
+                (20, 101, 70, True, 46.0, 23.0, 0.0, 0, 140, "trip-b", "20261204", 7),
+                (20, 101, 70, False, 46.0, 23.0, 90.0, 3, 150, "trip-a", "20261204", 7),
+                (20, 101, 70, True, 46.0, 23.0, 0.0, 0, 160, "trip-a", "20261204", 7),
+                (20, 101, 70, True, 46.0, 23.0, 0.0, 0, 170, "trip-a", "20261204", 7),
+                (20, 101, 72, False, 46.0, 23.0, 90.0, 3, 180, "trip-a", "20261204", 8),
             ],
             VEHICLE_POSITION_SCHEMA,
         )
@@ -93,7 +108,7 @@ class CtpBatchTrainingRowsTests(unittest.TestCase):
         rows = prepared.orderBy("snapshot_time_epoch").collect()
 
         self.assertEqual(dropped_rows, 0)
-        self.assertEqual(len(rows), 4)
+        self.assertEqual(len(rows), 5)
         self.assertEqual(
             [
                 (
@@ -110,6 +125,7 @@ class CtpBatchTrainingRowsTests(unittest.TestCase):
                 (110, 45, 3.0, 160, 5),
                 (120, 45, 2.0, 160, -5),
                 (130, 40, 1.0, 160, -10),
+                (165, 15, 0.0, 170, -10),
             ],
         )
 
@@ -120,7 +136,8 @@ class CtpBatchTrainingRowsTests(unittest.TestCase):
         velocities = (5, 4, 7, 3, 8, 2, 6, 9, 1, 5)
         trip_updates = self.spark.createDataFrame(
             [
-                (20, 101, 70, timestamp + eta_offsets[index], stops_left[index], timestamp)
+                (20, 101, 70, timestamp + eta_offsets[index], stops_left[index], timestamp,
+                 "trip-a", "20261204", 7)
                 for index, timestamp in enumerate(timestamps)
             ],
             TRIP_UPDATE_SCHEMA,
@@ -136,11 +153,14 @@ class CtpBatchTrainingRowsTests(unittest.TestCase):
                 90.0,
                 velocities[index],
                 timestamp,
+                "trip-a",
+                "20261204",
+                6,
             )
             for index, timestamp in enumerate(timestamps)
         ]
         position_rows.append(
-            (20, 101, 70, True, 46.0, 23.0, 0.0, 0, 500)
+            (20, 101, 70, True, 46.0, 23.0, 0.0, 0, 500, "trip-a", "20261204", 7)
         )
         vehicle_positions = self.spark.createDataFrame(
             position_rows, VEHICLE_POSITION_SCHEMA
