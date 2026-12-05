@@ -21,7 +21,8 @@ class BatchWriteTests(unittest.TestCase):
         consumer.poll.side_effect = [{}, {0: messages}]
 
         spark = Mock()
-        dataframe_writer = spark.createDataFrame.return_value.write
+        dataframe = spark.createDataFrame.return_value
+        dataframe_writer = dataframe.coalesce.return_value.write
         delta_writer = dataframe_writer.format.return_value
         append_writer = delta_writer.mode.return_value
         table_path = "test-delta-table"
@@ -30,6 +31,7 @@ class BatchWriteTests(unittest.TestCase):
             writer(spark, consumer, sentinel.schema, table_path)
 
         spark.createDataFrame.assert_called_once_with(expected_rows, sentinel.schema) # verify that we have called all the functions only once
+        dataframe.coalesce.assert_called_once_with(1)  # one file per batch
         dataframe_writer.format.assert_called_once_with("delta")
         delta_writer.mode.assert_called_once_with("append")
         append_writer.save.assert_called_once_with(table_path)

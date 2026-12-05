@@ -85,7 +85,8 @@ def write_trip_updates(spark, trip_update_consumer, trip_update_schema, trip_upd
 
         if rows:
             df = spark.createDataFrame(rows, trip_update_schema)
-            df.write.format("delta").mode("append").save(trip_update_path)
+            # One file per batch: otherwise Spark writes one tiny file per CPU core
+            df.coalesce(1).write.format("delta").mode("append").save(trip_update_path)
         trip_update_consumer.commit()  # Tell Kafka where to resume next.
 
 
@@ -125,7 +126,7 @@ def write_vehicle_positions(spark, vehicle_position_consumer, vehicle_position_s
 
         if rows:
             df = spark.createDataFrame(rows, vehicle_position_schema)
-            df.write.format("delta").mode("append").save(vehicle_position_path)
+            df.coalesce(1).write.format("delta").mode("append").save(vehicle_position_path)
         vehicle_position_consumer.commit()
 
 
