@@ -21,7 +21,7 @@ services:
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
       KAFKA_LOG_DIRS: /var/lib/kafka/data
     volumes:
-      - kafka_data:/var/lib/kafka/data
+      - kafka-data:/var/lib/kafka/data
     healthcheck:
       test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"]
       interval: 10s
@@ -58,9 +58,18 @@ services:
       STALE_AFTER_S: 300  # a vehicle position reported longer ago than this counts as stale
       MOVING_MIN_KMH: 3  # slower than this counts as stopped
 
+  speed-storage:
+    build: speed_storage/
+    volumes:
+      - redis-data:/data
+    ports:
+      - 6379:6379
+    
+
 volumes:
-  kafka_data:  # broker
+  kafka-data:  # broker
   delta-data:  # batch-storage
+  redis-data:  # speed storage
 
 networks:
   spark-net:

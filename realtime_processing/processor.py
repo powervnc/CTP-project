@@ -19,6 +19,7 @@ from functools import partial
 from zoneinfo import ZoneInfo
 
 from quixstreams import Application, State
+from redis import Redis
 
 from gtfs_helpers import download_gtfs
 from static_gtfs import GTFS_URL, Timetable, load_stop_names, load_timetable, load_timezone, match_trip
@@ -28,6 +29,8 @@ BROKER = os.environ['KAFKA_BOOTSTRAP_SERVERS']
 # configurable from env
 STALE_AFTER_S = int(os.environ.get('STALE_AFTER_S', 300))  # a position reported longer ago no longer says where the bus is
 MOVING_MIN_KMH = float(os.environ.get('MOVING_MIN_KMH', 3))  # GPS speed is either 0 or a real speed; this ignores jitter
+
+REDIS_CONNECTION = Redis(host='speed-storage', port=6379, decode_responses=True)
 
 match_counts: Counter[str] = Counter()  # how trip updates were matched to the timetable, for the summary line
 
