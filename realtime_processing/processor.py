@@ -14,7 +14,7 @@ Step 5: our own arrival predictions, published to the `our_trip_delays` topic in
     so both can be shown and scored the same way. For now they copy CTP's predictions.
 """
 
-import os, threading, datetime
+import os, threading, datetime, copy
 from collections import Counter
 from functools import partial
 from zoneinfo import ZoneInfo
@@ -197,7 +197,6 @@ def update_database_for_day(datestr: str):
     global arrival_accumulator
     with DB_CONNECTION.cursor() as cur:
         for accumulator, delay_table_str in ((arrival_accumulator[0], "delay"), (arrival_accumulator[1], "our_delay")):
-            print(len(accumulator))
             for route_id in accumulator:
                 cur.execute("SELECT 1 FROM route WHERE id=%s", (route_id,))
                 if cur.fetchone() is None:
@@ -223,12 +222,15 @@ def update_database_daily():
 
 
 def update_database():
+    # band aid solution that duplicates todays data to the previous 6 days
     global arrival_accumulator
     with DB_CONNECTION.cursor() as cur:
         cur.execute("SELECT 1 FROM delay")
         if cur.fetchone() is None:
             for prev_date in (datetime.date.today() - datetime.timedelta(n + 1) for n in range(6)):
+                arrival_accumulator_copy = copy.deepcopy(arrival_accumulator)
                 update_database_for_day(str(prev_date))
+                arrival_accumulator = arrival_accumulator_copy
 
     update_database_daily()
 
