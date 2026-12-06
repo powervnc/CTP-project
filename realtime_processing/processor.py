@@ -174,8 +174,29 @@ def show_arrival(r: dict) -> None:
 
 
 def update_speed_storage_position(r: dict):
+    """Updates the position of the trips in the speed storage 
+    The info for line can be found at the key <line_name>_position
+    The format is:
+    [
+        {
+            \"vehicle_id\":...,
+            \"ts\":...,
+            \"stops_with_delays\": [
+                {
+                    \"vehicle_id\": ..., 
+                    \"ts\": ..., 
+                    \"speed_kmh\": ...,
+                    \"lat\": ...,
+                    \"lon\": ...,
+                    \"current_stop_name\": \"...\",
+                    \"status\": \"...\" 
+                }
+            ]
+        }, ...
+    ],
+    ...
+    """
     global trips
-    print("Hi")
     route = r['line']
     vehicle_id = int(r['vehicle_id'])
 
@@ -201,14 +222,32 @@ def update_speed_storage_position(r: dict):
     else:
         positions[route][i] = new_val 
         
-    S_STORAGE_CONNECTION.json().set(route, ".", positions)
+    S_STORAGE_CONNECTION.json().set(f"{route}_position", ".", positions[route])
 
 
 def update_speed_storage_trip(r: dict):
+    """Updates the trip info in the speed storage 
+    The info for line can be found at the key <line_name>_trip
+    The format is:
+    [
+        {
+            \"vehicle_id\":...,
+            \"ts\":...,
+            \"stops_with_delays\":[
+                {
+                    \"stop_id\":\"...\",
+                    \"stop_name\":\"...\",
+                    \"stop_sequence\":...,
+                    \"scheduled_arrival\":...,
+                    \"delay\":...
+                }
+            ]
+        }, ...
+    ],
+    ...
+    """
     global trips
     route = r['line']
-    print("hi")
-    print(route)
     vehicle_id = int(r['vehicle_id'])
 
     new_val = {
@@ -238,8 +277,8 @@ def update_speed_storage_trip(r: dict):
     else:
         trips[route][i] = new_val
         
-    print(f"we set {route}") 
-    S_STORAGE_CONNECTION.json().set(route, ".", trips)
+    print(f"we set {route}_trip") 
+    S_STORAGE_CONNECTION.json().set(f"{route}_trip", ".", trips[route])
 
 
 def main() -> None:
