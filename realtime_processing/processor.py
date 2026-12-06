@@ -30,7 +30,11 @@ BROKER = os.environ['KAFKA_BOOTSTRAP_SERVERS']
 STALE_AFTER_S = int(os.environ.get('STALE_AFTER_S', 300))  # a position reported longer ago no longer says where the bus is
 MOVING_MIN_KMH = float(os.environ.get('MOVING_MIN_KMH', 3))  # GPS speed is either 0 or a real speed; this ignores jitter
 
-REDIS_CONNECTION = Redis(host='speed-storage', port=6379, decode_responses=True)
+S_STORAGE_CONNECTION = Redis(host='speed-storage', port=6379, decode_responses=True)
+
+# These should not be separated, but since the incoming streams are separated, so will these
+positions = {}
+trips = {}
 
 match_counts: Counter[str] = Counter()  # how trip updates were matched to the timetable, for the summary line
 
@@ -169,6 +173,75 @@ def show_arrival(r: dict) -> None:
           f"reached #{r['stop_sequence']} '{r['stop_name'] or r['stop_id']}', {delay} (within {r['window_s']}s)")
 
 
+def update_speed_storage_position(r: dict):
+    global trips
+    print("Hi")
+    route = r['line']
+    vehicle_id = int(r['vehicle_id'])
+
+    new_val = {
+        'vehicle_id': vehicle_id, 
+        'ts': r['ts'], 
+        'speed_kmh': r['speed_kmh'],
+        'lat': r['lat'],
+        'lon': r['lon'],
+        'current_stop_name': r['stop_name'],
+        'status': r['status']
+    }
+
+    if route not in positions:
+        positions[route] = [] 
+
+    i = 0
+    while i < len(positions[route]) and positions[route][i]['vehicle_id'] != vehicle_id:
+        i += 1
+
+    if i == len(positions[route]):
+        positions[route].append(new_val) 
+    else:
+        positions[route][i] = new_val 
+        
+    S_STORAGE_CONNECTION.json().set(route, ".", positions)
+
+
+def update_speed_storage_trip(r: dict):
+    global trips
+    route = r['line']
+    print("hi")
+    print(route)
+    vehicle_id = int(r['vehicle_id'])
+
+    new_val = {
+        'vehicle_id': vehicle_id, 
+        'ts': r['ts'], 
+        'stops_with_delays': [
+            {
+                'stop_id': d['stop_id'],
+                'stop_name': d['stop_name'],
+                'stop_sequence': d['stop_sequence'],
+                'scheduled_arrival': d['scheduled_arrival'],
+                'delay': d['delay'],
+            } 
+            for d in r['stops']
+        ] 
+        # needs our estimation as well
+    }
+
+    if route not in trips:
+        trips[route] = [] 
+    i = 0
+    while i < len(trips[route]) and trips[route][i]['vehicle_id'] != vehicle_id:
+        i += 1
+
+    if i == len(trips[route]):
+        trips[route].append(new_val) 
+    else:
+        trips[route][i] = new_val
+        
+    print(f"we set {route}") 
+    S_STORAGE_CONNECTION.json().set(route, ".", trips)
+
+
 def main() -> None:
     app = Application(
         broker_address=BROKER,
@@ -185,6 +258,7 @@ def main() -> None:
     positions = positions.apply(with_vehicle_state)
     positions = positions.apply(partial(with_names, timetable, stop_names))
     positions = positions.update(show_position)
+    positions = positions.update(update_speed_storage_position)
     # Publish the enriched positions for the next layers; the message key (vehicle_id) is kept
     _ = positions.to_topic(app.topic('vehicle_states', key_serializer='str', value_serializer='json'))
 
@@ -192,6 +266,7 @@ def main() -> None:
     trip_updates = trip_updates.apply(partial(with_delays, timetable, tz))
     trip_updates = trip_updates.apply(partial(with_names, timetable, stop_names))
     trip_updates = trip_updates.update(show_trip_update)
+    trip_updates = trip_updates.update(update_speed_storage_trip)
     # Publish the enriched records for the next layers; the message key (vehicle_id) is kept
     _ = trip_updates.to_topic(app.topic('trip_delays', key_serializer='str', value_serializer='json'))
 
