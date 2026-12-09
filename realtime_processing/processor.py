@@ -184,19 +184,13 @@ def update_speed_storage_position(r: dict):
     The format is:
     [
         {
-            \"vehicle_id\":...,
-            \"ts\":...,
-            \"stops_with_delays\": [
-                {
-                    \"vehicle_id\": ..., 
-                    \"ts\": ..., 
-                    \"speed_kmh\": ...,
-                    \"lat\": ...,
-                    \"lon\": ...,
-                    \"current_stop_name\": \"...\",
-                    \"status\": \"...\" 
-                }
-            ]
+            \"vehicle_id\": ..., 
+            \"ts\": ..., 
+            \"speed_kmh\": ...,
+            \"lat\": ...,
+            \"lon\": ...,
+            \"current_stop_name\": \"...\",
+            \"status\": \"...\" 
         }, ...
     ],
     ...
