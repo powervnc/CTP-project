@@ -103,12 +103,16 @@ class CtpBatchTrainingRowsTests(unittest.TestCase):
             VEHICLE_POSITION_SCHEMA,
         )
 
-        source = _build_ctp_training_rows(trip_updates, vehicle_positions)
+        source = _build_ctp_training_rows(
+            trip_updates, vehicle_positions, include_trip_key=True
+        )
         prepared, dropped_rows = prepare_training_rows(source)
         rows = prepared.orderBy("snapshot_time_epoch").collect()
 
         self.assertEqual(dropped_rows, 0)
         self.assertEqual(len(rows), 5)
+        self.assertEqual({row.trip_id for row in rows}, {"trip-a"})
+        self.assertEqual({row.start_date for row in rows}, {"20261204"})
         self.assertEqual(
             [
                 (

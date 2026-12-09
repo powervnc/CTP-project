@@ -1,0 +1,38 @@
+from .train_arrival_delay import create_spark
+from .training_data import (
+    read_input,
+    prepare_training_rows,
+    FEATURE_COLUMNS,
+    LABEL_COLUMN,
+)
+
+
+def main():
+    spark = create_spark()
+
+    try:
+        source = read_input(
+            spark,
+            "data",
+            "ctp-delta",
+            include_trip_key=True,
+        )
+
+        prepared, dropped_rows = prepare_training_rows(source)
+
+        prepared.show(20, truncate=False)
+        prepared.printSchema()
+        prepared.select(*FEATURE_COLUMNS, LABEL_COLUMN).summary().show()
+        prepared.coalesce(1).write.mode("overwrite").option("header", True).csv("data/eda_export")
+
+        total = prepared.count() + dropped_rows
+        if (total > 0):
+            print(f"The percentage of discarded data is {dropped_rows / total:.2%}!")
+            
+
+    finally:
+        spark.stop()
+
+
+if __name__ == "__main__":
+    main()

@@ -57,6 +57,8 @@ CSV_SCHEMA = StructType(
     ]
 )
 
+MAX_ARRIVAL_WAIT_SECONDS = 900
+MAX_POSITION_AGE_SECONDS = 120
 
 def _require_columns(data: DataFrame, required: tuple[str, ...], source: str) -> None:
     """Raise a clear error if the input DataFrame lacks any required columns."""
@@ -66,7 +68,7 @@ def _require_columns(data: DataFrame, required: tuple[str, ...], source: str) ->
 
 
 def _build_ctp_training_rows(
-    trip_updates: DataFrame, vehicle_positions: DataFrame
+    trip_updates: DataFrame, vehicle_positions: DataFrame, *, include_trip_key: bool = False
 ) -> DataFrame:
     """Join CTP trip updates to vehicle positions and their next-stop arrivals."""
     _require_columns(trip_updates, TRIP_UPDATE_COLUMNS, "Trip-update Delta table")
@@ -74,7 +76,8 @@ def _build_ctp_training_rows(
 
     updates = trip_updates.select(
         *TRIP_UPDATE_COLUMNS, F.col("timestamp").cast(LongType()).alias("snapshot_time_epoch")
-    )
+    ).dropDuplicates()
+    
     snapshot_identity = (
         *TRIP_KEY,
         "stop_sequence",
@@ -84,15 +87,17 @@ def _build_ctp_training_rows(
         "snapshot_time_epoch",
     )
     
+    vehicle_positions = (vehicle_positions.select(*POSITION_COLUMNS).dropDuplicates())
     position_events = vehicle_positions.select(
         *TRIP_KEY,
         F.col("timestamp").cast(LongType()).alias("position_timestamp"),
         F.col("velocity").cast(DoubleType()).alias("position_velocity"),
-    )
+    ).filter(F.col("position_velocity").isNotNull())
+    
     #Match each update to earlier positions for the same route and vehicle in order to find out the speed with which the vehicle come (we will keep only the positions with known speed).
     #Uses a simple inner join
     speed_matches = updates.join(position_events, list(TRIP_KEY)).filter(
-        F.col("position_timestamp") <= F.col("snapshot_time_epoch")
+    (F.col("snapshot_time_epoch") - F.col("position_timestamp")).between(0, MAX_POSITION_AGE_SECONDS)
     )
     
     # Partition by the snapshot identity -> get the most recent speed match
@@ -114,22 +119,23 @@ def _build_ctp_training_rows(
         F.col("timestamp").cast(LongType()).alias("actual_arrival_epoch"),
     )
     arrival_matches = with_speed.join(stopped_positions, stop_visit_key).filter(
-        F.col("actual_arrival_epoch") > F.col("snapshot_time_epoch")
+        (F.col("actual_arrival_epoch") - F.col("snapshot_time_epoch")).between(1, MAX_ARRIVAL_WAIT_SECONDS)
     )
 
     # If there are multiple matches, order them so the first is the earliest arrival.
     earliest_arrival_window = Window.partitionBy(*snapshot_identity).orderBy(
         F.col("actual_arrival_epoch")
     )
+    output_columns = (*REQUIRED_COLUMNS, "trip_id", "start_date") if include_trip_key else REQUIRED_COLUMNS
     return (
         arrival_matches.withColumn("_arrival_rank", F.row_number().over(earliest_arrival_window))
         .filter(F.col("_arrival_rank") == 1)
-        .select(*REQUIRED_COLUMNS)
+        .select(*output_columns)
     )
 
 
 def read_input(
-    spark: SparkSession, input_path: str, input_format: str
+    spark: SparkSession, input_path: str, input_format: str, *, include_trip_key: bool = False
 ) -> DataFrame:
     if input_format == "csv":
         return spark.read.option("header", True).schema(CSV_SCHEMA).csv(input_path)
@@ -141,7 +147,7 @@ def read_input(
     data_path = Path(input_path)
     trip_updates = spark.read.format("delta").load(str(data_path / "trip_update"))
     vehicle_positions = spark.read.format("delta").load(str(data_path / "position"))
-    return _build_ctp_training_rows(trip_updates, vehicle_positions)
+    return _build_ctp_training_rows(trip_updates, vehicle_positions, include_trip_key=include_trip_key)
 
 
 def prepare_training_rows(source: DataFrame) -> tuple[DataFrame, int]:
