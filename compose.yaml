@@ -42,8 +42,33 @@ services:
     build: batch_storage/
     volumes:
       - delta-data:/opt/spark/work-dir/data
+      - ./batch_processing:/opt/spark/work-dir/batch_processing:ro
+    depends_on:
+      broker:
+        condition: service_healthy
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: broker:19092
     ports:
       - 8080:8080
+  # The model stoted inside the batch layer
+  model-server:
+    build: batch_storage/
+    command: ["run", "--no-sync", "python", "-m", "batch_processing.model_server"]
+    volumes:
+      - delta-data:/opt/spark/work-dir/data:ro
+      - ./batch_processing:/opt/spark/work-dir/batch_processing:ro
+
+  analythical-storage:
+    build: analythical_storage/
+    volumes: 
+      - postgres-data:/var/lib/postgresql
+    ports:
+      - 5432:5432
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
+      interval: 10s
+      timeout: 10s
+      retries: 6
 
   speed-storage:
     build: speed_storage/
@@ -60,21 +85,28 @@ services:
   realtime-processing:
     build: realtime_processing/
     depends_on:
+      model-server:
+        condition: service_started
       broker:
         condition: service_healthy
       speed-storage:
         condition: service_healthy
-
+      analythical-storage:
+        condition: service_healthy
     environment:
       KAFKA_BOOTSTRAP_SERVERS: broker:19092
+      ETA_MODEL_URL: http://model-server:8080/model
       STALE_AFTER_S: 300  # a vehicle position reported longer ago than this counts as stale
       MOVING_MIN_KMH: 3  # slower than this counts as stopped
  
+
 
 volumes:
   kafka-data:  # broker
   delta-data:  # batch-storage
   redis-data:  # speed storage
+  postgres-data:  # analythical-storage
 
 networks:
   spark-net:
+
