@@ -49,6 +49,14 @@ docker compose exec batch-storage uv run --no-sync python -m batch_processing.tr
   --output data/models/arrival-eta-error-v1
 ```
 
+Export the prepared training rows as a CSV. Spark writes the CSV into an output
+directory ( use a different directory for each version to preserve older exports) :
+
+```powershell
+docker compose exec batch-storage uv run --no-sync python -m batch_processing.analysis `
+  --output data/eda_export_v3
+```
+
 For a quick test, train from the
 sample CSV:
 

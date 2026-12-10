@@ -1,3 +1,5 @@
+import argparse
+
 from .train_arrival_delay import create_spark
 from .training_data import (
     read_input,
@@ -8,6 +10,14 @@ from .training_data import (
 
 
 def main():
+    parser = argparse.ArgumentParser(description="Export prepared training rows as CSV.")
+    parser.add_argument(
+        "--output",
+        default="data/eda_export",
+        help="Output directory for Spark's CSV export (default: data/eda_export).",
+    )
+    args = parser.parse_args()
+
     spark = create_spark()
 
     try:
@@ -23,7 +33,7 @@ def main():
         prepared.show(20, truncate=False)
         prepared.printSchema()
         prepared.select(*FEATURE_COLUMNS, LABEL_COLUMN).summary().show()
-        prepared.coalesce(1).write.mode("overwrite").option("header", True).csv("data/eda_export")
+        prepared.coalesce(1).write.mode("overwrite").option("header", True).csv(args.output)
 
         total = prepared.count() + dropped_rows
         if (total > 0):

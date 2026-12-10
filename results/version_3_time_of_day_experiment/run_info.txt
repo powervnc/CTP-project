@@ -1,0 +1,11 @@
+Version 3 — ETA-error prediction experiment
+
+- Exported: 2026-12-10 18:47 Europe/Bucharest from Docker Delta tables
+- Data: 33,559 prepared rows; snapshot range Dec 4–10, 2026
+- CSV: data_v3.csv
+- Time coverage: 2,998 morning, 20,097 afternoon, 10,464 evening; no overnight
+  samples.
+- Best validation: Random Forest, all feature groups — MAE 48.52 seconds.
+- Test MAE: model 49.41 seconds; Feed ETA 81.28 seconds; ETA + speed 71.74 seconds.
+- Notebooks: eta_error_prediction_v3.ipynb (modeling) and
+  data_analysis_v3.ipynb (EDA, including correlation analysis and UMAP).

@@ -218,3 +218,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Local historical exports
+/eda_export/
+
+#Various files I used to investigate the delta tables 
+/miscellaneous

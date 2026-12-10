@@ -1,0 +1,10 @@
+Version 1 — initial ETA-error analysis
+
+- Runtime: a few hours across two calendar days; no configured limit.
+- Data: 2,346 rows from the Version 1 Spark export in `eda_export/vs1`.
+- CSV: data_v1_unlimited_two_calendar_days.csv
+- Notebook: data_analysis_v1_unlimited_two_calendar_days.ipynb
+- Reports: analysis_v1_unlimited_two_calendar_days.txt and
+  arrival_investigation_v1_unlimited_two_calendar_days.txt
+- Historical note: this is the original, unlimited run, not the later
+  time-limited experiment. Exact run timestamps are unavailable.

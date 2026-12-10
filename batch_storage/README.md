@@ -32,3 +32,6 @@ uv run fill_data.py
 
 Python 3.13 and all package versions are pinned (`pyproject.toml`, `uv.lock`). After changing dependencies,
 run `uv lock` and commit `uv.lock`, because the Docker build installs from it with `--frozen`.
+
+The version 3 exploratory notebook uses the optional UMAP dependency. To prepare
+the local notebook environment, run `uv sync --extra analysis` from this folder.

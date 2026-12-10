@@ -1,22 +1,9 @@
-CTP historical run record
+Version 2 — four-day data export
 
-Version: 2
-Actual runtime: A few hours total, spread across four calendar days
-
-Archived files:
-- data_v2_three_calendar_days.csv
-- data_analysis_v2.ipynb
-- analysis_v2_unlimited_two_calendar_days.txt
-- arrival_investigation_v2.txt
-
-CSV reconstructed from the trip update and vehicle position Delta snapshots
-as of 2026-12-09 11:43:01 Europe/Bucharest (09:43:01 UTC), using the
-creation time of the Version 2 investigation report as the cutoff.
-The CSV includes all usable rows from the snapshot with no lower date cutoff.
-Prediction snapshots fall on December 4, 7, 8, and 9, 2026, Europe/Bucharest.
-Spark export: eda_export/vs2/part-00000-393db4b6-58e0-4b6c-aba1-da7925e31394-c000.csv
-
-The original CSV omits trip identifiers. A matching export,
-data_v2_four_calendar_days_with_trip_keys.csv, adds trip_id and start_date
-recovered from the Delta tables for whole-trip train/validation/test grouping.
-It preserves the original 3,161 rows; identifiers are not model features.
+- Snapshot cutoff: 2026-12-09 11:43 Europe/Bucharest
+- Snapshot dates: Dec 4, 7, 8, and 9, 2026
+- Prepared rows: 3,161
+- Source: trip-update and vehicle-position Delta snapshots
+- CSV: data_v2_four_calendar_days_with_trip_keys.csv
+- Modeling and EDA: eta_error_prediction_v2.ipynb,
+  data_analysis_v2.ipynb
