@@ -24,7 +24,8 @@ class BatchWriteTests(unittest.TestCase):
         dataframe = spark.createDataFrame.return_value
         dataframe_writer = dataframe.coalesce.return_value.write
         delta_writer = dataframe_writer.format.return_value
-        append_writer = delta_writer.mode.return_value
+        schema_writer = delta_writer.option.return_value
+        append_writer = schema_writer.mode.return_value
         table_path = "test-delta-table"
 
         with self.assertRaises(StopIteration):
@@ -33,7 +34,8 @@ class BatchWriteTests(unittest.TestCase):
         spark.createDataFrame.assert_called_once_with(expected_rows, sentinel.schema) # verify that we have called all the functions only once
         dataframe.coalesce.assert_called_once_with(1)  # one file per batch
         dataframe_writer.format.assert_called_once_with("delta")
-        delta_writer.mode.assert_called_once_with("append")
+        delta_writer.option.assert_called_once_with("mergeSchema", "true")
+        schema_writer.mode.assert_called_once_with("append")
         append_writer.save.assert_called_once_with(table_path)
 
     def test_trip_updates_write_one_batch(self):
@@ -42,10 +44,11 @@ class BatchWriteTests(unittest.TestCase):
             "vehicle_id": "2",
             "trip_id": "run-1",
             "start_date": "20261204",
+            "start_time": "08:15:00",
             "stops": [{"stop_id": "3", "stop_sequence": 0, "arrival_time": 200}],
         }
         expected_rows = [
-            (1, 2, 3, 200, 1, timestamp, "run-1", "20261204", 0)
+            (1, 2, 3, 200, 1, timestamp, "run-1", "20261204", "08:15:00", 0)
             for timestamp in (100, 101, 102)
         ]
         update_without_eta = {
@@ -63,6 +66,7 @@ class BatchWriteTests(unittest.TestCase):
             "vehicle_id": "2",
             "trip_id": "run-1",
             "start_date": "20261204",
+            "start_time": "08:15:00",
             "stop_id": "3",
             "stop_sequence": 0,
             "status": "STOPPED_AT",
@@ -72,7 +76,7 @@ class BatchWriteTests(unittest.TestCase):
             "speed_ms": 4.5,
         }
         expected_rows = [
-            (1, 2, 3, True, 46.5, 23.5, 90.0, 4, timestamp, "run-1", "20261204", 0)
+            (1, 2, 3, True, 46.5, 23.5, 90.0, 4, timestamp, "run-1", "20261204", "08:15:00", 0)
             for timestamp in (100, 101, 102)
         ]
         self.assert_batch_write(write_vehicle_positions, message, expected_rows)

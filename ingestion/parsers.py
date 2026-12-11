@@ -20,6 +20,7 @@ def parse_vehicle_position(e: gtfs_realtime_pb2.FeedEntity, feed_ts: int) -> Rec
         "route_id": v.trip.route_id,
         "trip_id": v.trip.trip_id,
         "start_date": v.trip.start_date,
+        "start_time": v.trip.start_time,
         "stop_id": v.stop_id,
         "stop_sequence": v.current_stop_sequence,
         "status": STATUS(v.current_status),
@@ -39,6 +40,7 @@ def parse_trip_update(e: gtfs_realtime_pb2.FeedEntity, feed_ts: int) -> Record:
         "route_id": t.trip.route_id,
         "trip_id": t.trip.trip_id,
         "start_date": t.trip.start_date,
+        "start_time": t.trip.start_time,
         "stops": [
             {
                 "stop_id": s.stop_id,

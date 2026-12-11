@@ -19,6 +19,7 @@ VEHICLE_POSITION_SCHEMA = StructType([
     StructField("timestamp", LongType(), nullable=False),
     StructField("trip_id", StringType(), nullable=False),
     StructField("start_date", StringType(), nullable=False),
+    StructField("start_time", StringType(), nullable=True),
     StructField("stop_sequence", IntegerType(), nullable=False),
 ])
 
@@ -32,6 +33,7 @@ TRIP_UPDATE_SCHEMA = StructType([
     StructField("timestamp", LongType(), nullable=False),
     StructField("trip_id", StringType(), nullable=False),
     StructField("start_date", StringType(), nullable=False),
+    StructField("start_time", StringType(), nullable=True),
     StructField("stop_sequence", IntegerType(), nullable=False),
 ])
 
@@ -80,13 +82,14 @@ def write_trip_updates(spark, trip_update_consumer, trip_update_schema, trip_upd
                     int(content["ts"]),
                     content["trip_id"],
                     content["start_date"],
+                    content.get("start_time") or None,
                     next_stop["stop_sequence"],
                 ))
 
         if rows:
             df = spark.createDataFrame(rows, trip_update_schema)
             # One file per batch: otherwise Spark writes one tiny file per CPU core
-            df.coalesce(1).write.format("delta").mode("append").save(trip_update_path)
+            (df.coalesce(1).write.format("delta").option("mergeSchema", "true").mode("append").save(trip_update_path))
         trip_update_consumer.commit()  # Tell Kafka where to resume next.
 
 
@@ -121,12 +124,14 @@ def write_vehicle_positions(spark, vehicle_position_consumer, vehicle_position_s
                     int(content["ts"]),
                     content["trip_id"],
                     content["start_date"],
+                    content.get("start_time") or None,
                     content["stop_sequence"],
                 ))
 
         if rows:
             df = spark.createDataFrame(rows, vehicle_position_schema)
-            df.coalesce(1).write.format("delta").mode("append").save(vehicle_position_path)
+            (df.coalesce(1).write.format("delta").option("mergeSchema", "true")
+             .mode("append").save(vehicle_position_path))
         vehicle_position_consumer.commit()
 
 
