@@ -10,6 +10,9 @@ from pyspark.sql import SparkSession
 from .model_training import train
 from .training_data import read_input
 
+import time
+
+TRAIN_INTERVAL_SECONDS = 24 * 60 * 60
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
@@ -41,17 +44,20 @@ def create_spark() -> SparkSession:
 
 def main() -> None:
     args = parse_args()
-    spark = create_spark()
-    try:
-        source = read_input(
-            spark,
-            args.input,
-            args.format,
-        )
-        summary = train(source, Path(args.output))
-        print(json.dumps(summary, indent=2))
-    finally:
-        spark.stop()
+
+    while True:
+        spark = create_spark()
+
+        try:
+            source = read_input(spark,args.input,args.format,)
+            summary = train(source, Path(args.output))
+            print(json.dumps(summary, indent=2))
+        except Exception as exc:
+            print(f"Ml training failed: {exc}", flush=True)
+        finally:
+            spark.stop()
+        print("Waiting for next training...",flush=True)
+        time.sleep(TRAIN_INTERVAL_SECONDS)
 
 
 if __name__ == "__main__":
