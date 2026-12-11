@@ -21,13 +21,8 @@ REQUIRED_COLUMNS = (
     "velocity",
     "actual_arrival_epoch",
 )
-FEATURE_COLUMNS = (
-    "seconds_to_eta",
-    "stops_left",
-    "velocity",
-)
 LABEL_COLUMN = "eta_error_seconds"
-TRIP_KEY = ("route_id", "vehicle_id", "trip_id", "start_date")
+TRIP_KEY = ("route_id", "vehicle_id", "trip_id", "start_date", "start_time")
 TRIP_UPDATE_COLUMNS = (
     *TRIP_KEY,
     "stop_sequence",
@@ -126,7 +121,8 @@ def _build_ctp_training_rows(
     earliest_arrival_window = Window.partitionBy(*snapshot_identity).orderBy(
         F.col("actual_arrival_epoch")
     )
-    output_columns = (*REQUIRED_COLUMNS, "trip_id", "start_date") if include_trip_key else REQUIRED_COLUMNS
+    output_columns = (*REQUIRED_COLUMNS, "trip_id", "start_date", "start_time") if include_trip_key else REQUIRED_COLUMNS
+    
     return (
         arrival_matches.withColumn("_arrival_rank", F.row_number().over(earliest_arrival_window))
         .filter(F.col("_arrival_rank") == 1)

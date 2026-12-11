@@ -7,6 +7,9 @@ import os
 import threading
 
 
+START_TIME_PLACEHOLDER = "__MISSING_START_TIME__"
+
+
 VEHICLE_POSITION_SCHEMA = StructType([
     StructField("route_id", ShortType(), nullable=False),
     StructField("vehicle_id", ShortType(), nullable=False),
@@ -19,7 +22,7 @@ VEHICLE_POSITION_SCHEMA = StructType([
     StructField("timestamp", LongType(), nullable=False),
     StructField("trip_id", StringType(), nullable=False),
     StructField("start_date", StringType(), nullable=False),
-    StructField("start_time", StringType(), nullable=True),
+    StructField("start_time", StringType(), nullable=False),
     StructField("stop_sequence", IntegerType(), nullable=False),
 ])
 
@@ -33,7 +36,7 @@ TRIP_UPDATE_SCHEMA = StructType([
     StructField("timestamp", LongType(), nullable=False),
     StructField("trip_id", StringType(), nullable=False),
     StructField("start_date", StringType(), nullable=False),
-    StructField("start_time", StringType(), nullable=True),
+    StructField("start_time", StringType(), nullable=False),
     StructField("stop_sequence", IntegerType(), nullable=False),
 ])
 
@@ -82,7 +85,7 @@ def write_trip_updates(spark, trip_update_consumer, trip_update_schema, trip_upd
                     int(content["ts"]),
                     content["trip_id"],
                     content["start_date"],
-                    content.get("start_time") or None,
+                    content.get("start_time") or START_TIME_PLACEHOLDER,
                     next_stop["stop_sequence"],
                 ))
 
@@ -124,7 +127,7 @@ def write_vehicle_positions(spark, vehicle_position_consumer, vehicle_position_s
                     int(content["ts"]),
                     content["trip_id"],
                     content["start_date"],
-                    content.get("start_time") or None,
+                    content.get("start_time") or START_TIME_PLACEHOLDER,
                     content["stop_sequence"],
                 ))
 

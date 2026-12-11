@@ -38,6 +38,7 @@ TRIP_UPDATE_SCHEMA = StructType(
         StructField("timestamp", LongType(), False),
         StructField("trip_id", StringType(), False),
         StructField("start_date", StringType(), False),
+        StructField("start_time", StringType(), False),
         StructField("stop_sequence", IntegerType(), False),
     ]
 )
@@ -54,6 +55,7 @@ VEHICLE_POSITION_SCHEMA = StructType(
         StructField("timestamp", LongType(), False),
         StructField("trip_id", StringType(), False),
         StructField("start_date", StringType(), False),
+        StructField("start_time", StringType(), False),
         StructField("stop_sequence", IntegerType(), False),
     ]
 )
@@ -77,28 +79,28 @@ class CtpBatchTrainingRowsTests(unittest.TestCase):
     def test_builds_eta_error_rows_from_batch_tables(self) -> None:
         trip_updates = self.spark.createDataFrame(
             [
-                (20, 101, 70, 150, 3, 100, "trip-a", "20261204", 7),
-                (20, 101, 70, 155, 2, 110, "trip-a", "20261204", 7),
-                (20, 101, 70, 165, 2, 120, "trip-a", "20261204", 7),
-                (20, 101, 70, 170, 1, 130, "trip-a", "20261204", 7),
-                (20, 101, 70, 180, 1, 165, "trip-a", "20261204", 7),
-                (20, 101, 72, 190, 1, 175, "trip-a", "20261204", 8),
+                (20, 101, 70, 150, 3, 100, "trip-a", "20261204", "08:00:00", 7),
+                (20, 101, 70, 155, 2, 110, "trip-a", "20261204", "08:00:00", 7),
+                (20, 101, 70, 165, 2, 120, "trip-a", "20261204", "08:00:00", 7),
+                (20, 101, 70, 170, 1, 130, "trip-a", "20261204", "08:00:00", 7),
+                (20, 101, 70, 180, 1, 165, "trip-a", "20261204", "08:00:00", 7),
+                (20, 101, 72, 190, 1, 175, "trip-a", "20261204", "08:00:00", 8),
             ],
             TRIP_UPDATE_SCHEMA,
         )
         vehicle_positions = self.spark.createDataFrame(
             [
-                (20, 101, 69, False, 46.0, 23.0, 90.0, 5, 90, "trip-a", "20261204", 6),
-                (20, 101, 69, False, 46.0, 23.0, 90.0, 4, 100, "trip-a", "20261204", 6),
-                (20, 101, 69, False, 46.0, 23.0, 90.0, 3, 110, "trip-a", "20261204", 6),
-                (20, 101, 69, False, 46.0, 23.0, 90.0, 2, 120, "trip-a", "20261204", 6),
-                (20, 101, 69, False, 46.0, 23.0, 90.0, 1, 130, "trip-a", "20261204", 6),
-                (20, 101, 70, True, 46.0, 23.0, 0.0, 0, 135, "trip-a", "20261204", 9),
-                (20, 101, 70, True, 46.0, 23.0, 0.0, 0, 140, "trip-b", "20261204", 7),
-                (20, 101, 70, False, 46.0, 23.0, 90.0, 3, 150, "trip-a", "20261204", 7),
-                (20, 101, 70, True, 46.0, 23.0, 0.0, 0, 160, "trip-a", "20261204", 7),
-                (20, 101, 70, True, 46.0, 23.0, 0.0, 0, 170, "trip-a", "20261204", 7),
-                (20, 101, 72, False, 46.0, 23.0, 90.0, 3, 180, "trip-a", "20261204", 8),
+                (20, 101, 69, False, 46.0, 23.0, 90.0, 5, 90, "trip-a", "20261204", "08:00:00", 6),
+                (20, 101, 69, False, 46.0, 23.0, 90.0, 4, 100, "trip-a", "20261204", "08:00:00", 6),
+                (20, 101, 69, False, 46.0, 23.0, 90.0, 3, 110, "trip-a", "20261204", "08:00:00", 6),
+                (20, 101, 69, False, 46.0, 23.0, 90.0, 2, 120, "trip-a", "20261204", "08:00:00", 6),
+                (20, 101, 69, False, 46.0, 23.0, 90.0, 1, 130, "trip-a", "20261204", "08:00:00", 6),
+                (20, 101, 70, True, 46.0, 23.0, 0.0, 0, 135, "trip-a", "20261204", "08:00:00", 9),
+                (20, 101, 70, True, 46.0, 23.0, 0.0, 0, 140, "trip-b", "20261204", "08:00:00", 7),
+                (20, 101, 70, False, 46.0, 23.0, 90.0, 3, 150, "trip-a", "20261204", "08:00:00", 7),
+                (20, 101, 70, True, 46.0, 23.0, 0.0, 0, 160, "trip-a", "20261204", "08:00:00", 7),
+                (20, 101, 70, True, 46.0, 23.0, 0.0, 0, 170, "trip-a", "20261204", "08:00:00", 7),
+                (20, 101, 72, False, 46.0, 23.0, 90.0, 3, 180, "trip-a", "20261204", "08:00:00", 8),
             ],
             VEHICLE_POSITION_SCHEMA,
         )
@@ -141,7 +143,7 @@ class CtpBatchTrainingRowsTests(unittest.TestCase):
         trip_updates = self.spark.createDataFrame(
             [
                 (20, 101, 70, timestamp + eta_offsets[index], stops_left[index], timestamp,
-                 "trip-a", "20261204", 7)
+                 "trip-a", "20261204", "08:00:00", 7)
                 for index, timestamp in enumerate(timestamps)
             ],
             TRIP_UPDATE_SCHEMA,
@@ -159,12 +161,13 @@ class CtpBatchTrainingRowsTests(unittest.TestCase):
                 timestamp,
                 "trip-a",
                 "20261204",
+                "08:00:00",
                 6,
             )
             for index, timestamp in enumerate(timestamps)
         ]
         position_rows.append(
-            (20, 101, 70, True, 46.0, 23.0, 0.0, 0, 500, "trip-a", "20261204", 7)
+            (20, 101, 70, True, 46.0, 23.0, 0.0, 0, 500, "trip-a", "20261204", "08:00:00", 7)
         )
         vehicle_positions = self.spark.createDataFrame(
             position_rows, VEHICLE_POSITION_SCHEMA
