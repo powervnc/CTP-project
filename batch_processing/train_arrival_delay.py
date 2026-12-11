@@ -1,4 +1,4 @@
-"""Train a Spark ML model to predict error in the feed's arrival ETA."""
+"""Train a ML model to predict error in the feed's arrival ETA."""
 
 import argparse
 import json

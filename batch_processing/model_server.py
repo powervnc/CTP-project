@@ -4,8 +4,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 
-MODEL_PATH = Path("data/models/arrival-eta-error-current/model.json")
-
+MODEL_PATH = Path("data/models/arrival-eta-error-current/model.joblib")
 
 class ModelHandler(BaseHTTPRequestHandler):
     def do_GET(self):
@@ -20,7 +19,7 @@ class ModelHandler(BaseHTTPRequestHandler):
             return
 
         self.send_response(200)
-        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Type", "application/octet-stream")
         self.send_header("Content-Length", str(len(model)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()

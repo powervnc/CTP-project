@@ -47,9 +47,8 @@ def load_model(
     output_path: Path = Path("data/models/arrival-eta-error-current"),
 ) -> Pipeline:
     model_path = output_path / "model.joblib"
-    if not model_path.is_dir():
-        if not model_path.is_file():
-            raise FileNotFoundError(f"No saved ETA correction model found at {model_path}")
+    if not model_path.is_file():
+        raise FileNotFoundError(f"No saved ETA correction model found at {model_path}")
     return joblib.load(model_path)
 
 

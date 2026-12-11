@@ -6,7 +6,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from pyspark.ml import PipelineModel
+import joblib
+import pandas as pd
+from batch_processing.model_features import build_model_features
 from pyspark.sql import SparkSession
 from pyspark.sql.types import (
     BooleanType,
@@ -187,7 +189,7 @@ class CtpBatchTrainingRowsTests(unittest.TestCase):
             assert isinstance(test_rows, int)
             self.assertEqual(training_rows + test_rows, 10)
             self.assertEqual(summary["dropped_rows"], 0)
-            self.assertTrue((output_path / "model").is_dir())
+            self.assertTrue((output_path / "model.joblib").is_file())
             self.assertTrue((output_path / "metrics.json").is_file())
 
 
@@ -226,7 +228,7 @@ class TrainingFlowTests(unittest.TestCase):
             self.assertEqual(dropped_rows, 0)
             self.assertGreaterEqual(training_rows, 2)
             self.assertGreaterEqual(test_rows, 1)
-            self.assertTrue((output_path / "model").is_dir())
+            self.assertTrue((output_path / "model.joblib").is_file())
             with (output_path / "metrics.json").open(encoding="utf-8") as file:
                 saved_summary = json.load(file)
             self.assertEqual(saved_summary, summary)
@@ -246,16 +248,17 @@ class TrainingFlowTests(unittest.TestCase):
                 self.assertIsInstance(value, (int, float))
                 self.assertTrue(math.isfinite(value))
 
-            saved_model = PipelineModel.load(str(output_path / "model"))
-            live_features = self.spark.createDataFrame(
-                [(420, 4, 8.0)],
-                ["seconds_to_eta", "stops_left", "velocity"],
-            )
-            prediction = (
-                saved_model.transform(live_features)
-                .select("prediction")
-                .first()["prediction"]
-            )
+            saved_model = joblib.load(output_path/"model.joblib")
+            live_inputs = pd.DataFrame({
+                "snapshot_time_epoch": [1700000000],
+                "route_id": [20],
+                "next_stop_id": [70],
+                "eta": [1700000420],
+                "stops_left": [4],
+                "velocity": [8.0],
+            })
+            live_features = build_model_features(live_inputs)
+            prediction = float(saved_model.predict(live_features)[0])
             self.assertIsInstance(prediction, (int, float))
             self.assertTrue(math.isfinite(prediction))
 
