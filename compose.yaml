@@ -42,15 +42,8 @@ services:
     build: batch_storage/
     entrypoint: ["/bin/sh", "-c"]
     command:
-      - |
-        train_daily() {
-          while true; do
-            uv run --no-sync python -m batch_processing.train_arrival_delay --input data --format ctp-delta --output data/models/arrival-eta-error-current
-            sleep 86400
-          done
-        }
-        train_daily &
-        exec uv run --no-sync python fill_data.py
+       - |
+        uv run --no-sync python -m batch_processing.train_arrival_delay --input data --format ctp-delta --output data/models/arrival-eta-error-current & exec uv run --no-sync python fill_data.py
     volumes:
       - delta-data:/opt/spark/work-dir/data
       - ./batch_processing:/opt/spark/work-dir/batch_processing:ro
