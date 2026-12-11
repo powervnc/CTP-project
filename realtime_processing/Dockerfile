@@ -15,7 +15,7 @@ RUN apt-get update && apt-get install -y \
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-install-project --no-dev
 
-COPY db_connect.ini db_connect.py gtfs_helpers.py static_gtfs.py processor.py ./
+COPY db_connect.ini db_connect.py gtfs_helpers.py static_gtfs.py processor.py eta_prediction.py ./
 
 # Run as an unprivileged user. It only needs to write Quix Streams' local state directory (./state);
 # the code and .venv stay root-owned and read-only for it.

@@ -11,12 +11,13 @@ Step 4: detect when buses actually arrived at stops: a stop drops off a bus's tr
     Stateful: each bus's previous trip update is kept in Quix's state store.
     The arrivals, with their actual delay, are published to the `stop_arrivals` topic.
 Step 5: our own arrival predictions, published to the `our_trip_delays` topic in the same shape as `trip_delays`,
-    so both can be shown and scored the same way. For now they copy CTP's predictions.
+    with only the immediate next stop, corrected by the ML model when available.
 """
 
-import os, threading, datetime, copy
+import os, threading, datetime, copy, logging
 from collections import Counter
 from functools import partial
+from datetime import timedelta
 from zoneinfo import ZoneInfo
 
 from quixstreams import Application, State
@@ -24,6 +25,7 @@ from quixstreams import Application, State
 from gtfs_helpers import download_gtfs
 from static_gtfs import GTFS_URL, Timetable, load_stop_names, load_timetable, load_timezone, match_trip
 from db_connect import connect
+from eta_prediction import ( MAX_POSITION_AGE_SECONDS, model_trip_key, model_timestamp_ms, usable_position, merge_position, predict_next_arrival,)
 
 
 BROKER = os.environ['KAFKA_BOOTSTRAP_SERVERS']
@@ -89,7 +91,7 @@ def with_names(timetable: Timetable, stop_names: dict[str, str], r: dict) -> dic
 
 def detect_arrivals(previous: dict | None, r: dict) -> tuple[dict | None, list[dict]]:
     """Find the stops a bus actually arrived at since its previous trip update.
-
+       
     A stop drops off the trip update's list of upcoming stops when the bus gets there, so every stop still listed last
     time but missing now was reached in between.
     We time it at this update; `window_s` says how much earlier it could have been.
@@ -134,20 +136,6 @@ def find_arrivals(r: dict, state: State) -> list[dict]:
     else:
         state.set('last_update', current)
     return arrivals
-
-
-def predict_arrivals(r: dict) -> dict:
-    """Our own prediction of when the bus arrives at each of its upcoming stops, in the same shape as trip_delays.
-
-    For now it copies CTP's prediction (CTP keeps the bus's current delay for all its remaining stops);
-    our own model replaces that one line. The delay is recomputed from whatever we predict.
-    """
-    stops = []
-    for s in r['stops']:
-        predicted = s['arrival_time']  # TODO: CTP's prediction
-        delay = predicted - s['scheduled_arrival'] if predicted and s['scheduled_arrival'] else None
-        stops.append({**s, 'arrival_time': predicted, 'delay': delay})
-    return {**r, 'stops': stops}
 
 
 def show_position(r: dict) -> None:
@@ -236,6 +224,7 @@ def update_database():
 
 
 def main() -> None:
+    logging.basicConfig(level=logging.INFO)
     app = Application(
         broker_address=BROKER,
         consumer_group='realtime-processing',
@@ -261,9 +250,24 @@ def main() -> None:
     # Publish the enriched records for the next layers; the message key (vehicle_id) is kept
     _ = trip_updates.to_topic(app.topic('trip_delays', key_serializer='str', value_serializer='json'))
 
-    # A branch with our own predictions for the same buses and stops, in the same shape as trip_delays
-    our_trip_updates = trip_updates.apply(predict_arrivals)
-    _ = our_trip_updates.to_topic(app.topic('our_trip_delays', key_serializer='str', value_serializer='json'))
+    # For ML predictions
+    model_positions = positions.filter(usable_position).set_timestamp(model_timestamp_ms).group_by(
+        model_trip_key, name="eta_positions_by_trip", key_serializer="str", key_deserializer="str"
+    )
+    model_updates = trip_updates.set_timestamp(model_timestamp_ms).group_by(
+        model_trip_key, name="eta_updates_by_trip", key_serializer="str", key_deserializer="str"
+    )
+
+    # Find the most recent available earlier position for this trip instance.
+    matched_updates = model_updates.join_asof(
+        model_positions, how="left", on_merge=merge_position,
+        grace_ms=timedelta(seconds=MAX_POSITION_AGE_SECONDS),
+    )
+    our_trip_updates = matched_updates.apply(predict_next_arrival)
+    _ = our_trip_updates.to_topic(
+        app.topic('our_trip_delays', key_serializer='str', value_serializer='json'),
+        key=lambda r: r['vehicle_id'],
+    )
 
     # A branch of the enriched trip updates: each update gives zero, one or more arrivals, one message each
     arrivals = trip_updates.apply(find_arrivals, stateful=True, expand=True)

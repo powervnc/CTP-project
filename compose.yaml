@@ -82,6 +82,8 @@ services:
         condition: service_healthy
       analythical-storage:
         condition: service_healthy
+    volumes:
+      - ./batch_processing/model_features.py:/app/model_features.py:ro
     environment:
       KAFKA_BOOTSTRAP_SERVERS: broker:19092
       ETA_MODEL_URL: http://model-server:8080/model
