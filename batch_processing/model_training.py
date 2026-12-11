@@ -1,51 +1,76 @@
-"""Fit and persist the model, train through the 80th-percentile time. The rest is for testing"""
+"""Fit and persist the selected Random Forest using a chronological 80/20 split."""
 
-import json # in order to save in metrics.json
-from datetime import datetime, timezone # record when the model was trained
+import json
+from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from pyspark.ml import Pipeline, PipelineModel
-from pyspark.ml.feature import VectorAssembler
-from pyspark.ml.regression import LinearRegression
+import joblib
+import numpy as np
+import pandas as pd
+from sklearn.compose import ColumnTransformer
+from sklearn.ensemble import RandomForestRegressor
+from sklearn.metrics import mean_absolute_error, mean_squared_error
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from pyspark.sql import DataFrame
-from pyspark.sql import functions as F #sql operations (ex:average)
 
 if __package__:
     from .training_data import (
-        FEATURE_COLUMNS, # input features
-        LABEL_COLUMN, #column with expected answer
-        _chronological_split_with_counts, # split : new and old observations
-        prepare_training_rows,
-    )
-else:
-    from training_data import (
-        FEATURE_COLUMNS,
         LABEL_COLUMN,
         _chronological_split_with_counts,
         prepare_training_rows,
+    )
+    from .model_features import (
+        CATEGORICAL_FEATURE_COLUMNS,
+        MODEL_FEATURE_COLUMNS,
+        MODEL_INPUT_COLUMNS,
+        NUMERIC_FEATURE_COLUMNS,
+        build_model_features,
+    )
+else:
+    from training_data import (
+        LABEL_COLUMN,
+        _chronological_split_with_counts,
+        prepare_training_rows,
+    )
+    from model_features import (
+        CATEGORICAL_FEATURE_COLUMNS,
+        MODEL_FEATURE_COLUMNS,
+        MODEL_INPUT_COLUMNS,
+        NUMERIC_FEATURE_COLUMNS,
+        build_model_features,
     )
 
 
 def load_model(
     output_path: Path = Path("data/models/arrival-eta-error-current"),
-) -> PipelineModel:
-    model_path = output_path / "model"
+) -> Pipeline:
+    model_path = output_path / "model.joblib"
     if not model_path.is_dir():
-        raise FileNotFoundError(f"No saved ETA correction model found at {model_path}")
-    return PipelineModel.load(str(model_path))
+        if not model_path.is_file():
+            raise FileNotFoundError(f"No saved ETA correction model found at {model_path}")
+    return joblib.load(model_path)
 
 
-def evaluate(model: PipelineModel, test: DataFrame) -> dict[str, float]:
-    predictions = model.transform(test)
-    metrics = predictions.agg(
-        F.avg(F.abs(F.col(LABEL_COLUMN) - F.col("prediction"))).alias("model_mae_seconds"), # MAE
-        F.sqrt(
-            F.avg(F.pow(F.col(LABEL_COLUMN) - F.col("prediction"), 2))
-        ).alias("model_rmse_seconds"),
-        F.avg(F.abs(F.col(LABEL_COLUMN))).alias("eta_baseline_mae_seconds"),
-    ).first() # extract the data row containig the metrics from the dataframe
-    return {key: float(metrics[key]) for key in metrics.asDict()}
+def _to_model_data(data: DataFrame) -> tuple[pd.DataFrame, pd.Series]:
+    pandas_data = data.select(*MODEL_INPUT_COLUMNS, LABEL_COLUMN).toPandas()
+    features = build_model_features(pandas_data)
+    labels = pd.to_numeric(pandas_data[LABEL_COLUMN], errors="raise").astype(float)
+    if labels.isna().any() or not np.isfinite(labels.to_numpy()).all():
+        raise ValueError("Training labels contain missing or non-finite values")
+    return features, labels
+
+
+def evaluate(
+    model: Pipeline, features: pd.DataFrame, labels: pd.Series
+) -> dict[str, float]:
+    predictions = model.predict(features)
+    return {
+        "model_mae_seconds": float(mean_absolute_error(labels, predictions)),
+        "model_rmse_seconds": float(np.sqrt(mean_squared_error(labels, predictions))),
+        "eta_baseline_mae_seconds": float(np.abs(labels.to_numpy()).mean()),
+    }
 
 
 def train(source: DataFrame, output_path: Path) -> dict[str, object]:
@@ -56,28 +81,53 @@ def train(source: DataFrame, output_path: Path) -> dict[str, object]:
             _chronological_split_with_counts(prepared)
         )
 
-        pipeline = Pipeline(
-            stages=[
-                VectorAssembler(
-                    inputCols=list(FEATURE_COLUMNS),
-                    outputCol="features",
-                    handleInvalid="error",
+        train_features, train_labels = _to_model_data(train_rows)
+        test_features, test_labels = _to_model_data(test_rows)
+        model = Pipeline(
+            steps=[
+                (
+                    "preprocessing",
+                    ColumnTransformer(
+                        [
+                            (
+                                "numeric",
+                                StandardScaler(),
+                                list(NUMERIC_FEATURE_COLUMNS),
+                            ),
+                            (
+                                "categorical",
+                                OneHotEncoder(
+                                    handle_unknown="ignore", sparse_output=False
+                                ),
+                                list(CATEGORICAL_FEATURE_COLUMNS),
+                            ),
+                        ]
+                    ),
                 ),
-                LinearRegression(
-                    featuresCol="features",
-                    labelCol=LABEL_COLUMN,
-                    predictionCol="prediction",
+                (
+                    "regressor",
+                    RandomForestRegressor(
+                        n_estimators=250,
+                        min_samples_leaf=5,
+                        random_state=42,
+                        n_jobs=-1,
+                    ),
                 ),
             ]
         )
-        model = pipeline.fit(train_rows)
-        metrics = evaluate(model, test_rows)
+        model.fit(train_features, train_labels)
+        metrics = evaluate(model, test_features, test_labels)
 
         output_path.mkdir(parents=True, exist_ok=True)
-        model.write().overwrite().save(str(output_path / "model"))
         summary: dict[str, object] = {
-            "model_type": "pyspark.ml.regression.LinearRegression",
-            "features": list(FEATURE_COLUMNS),
+            "model_type": "sklearn.ensemble.RandomForestRegressor",
+            "features": list(MODEL_FEATURE_COLUMNS),
+            "model_parameters": {
+                "n_estimators": 250,
+                "min_samples_leaf": 5,
+                "random_state": 42,
+                "n_jobs": -1,
+            },
             "label": LABEL_COLUMN,
             "split": "chronological 80/20 by snapshot_time_epoch",
             "training_rows": train_count,
@@ -86,19 +136,13 @@ def train(source: DataFrame, output_path: Path) -> dict[str, object]:
             "metrics": metrics,
             "trained_at_utc": datetime.now(timezone.utc).isoformat(),
         }
+        with TemporaryDirectory(dir=output_path) as temporary_directory:
+            staged_model = Path(temporary_directory) / "model.joblib"
+            joblib.dump(model, staged_model)
+            staged_model.replace(output_path / "model.joblib")
         with (output_path / "metrics.json").open("w", encoding="utf-8") as file:
             json.dump(summary, file, indent=2)
             file.write("\n")
-        regression = model.stages[-1] # should be changed once we increase the complexity of the model 
-        model_parameters = {
-            "coefficients": dict(zip(FEATURE_COLUMNS, map(float, regression.coefficients), strict=True)),
-            "intercept": float(regression.intercept),
-            "trained_at_utc": summary["trained_at_utc"],
-        }
-        with TemporaryDirectory(dir=output_path) as temporary_directory:
-            staged_model = Path(temporary_directory) / "model.json"
-            staged_model.write_text(json.dumps(model_parameters, allow_nan=False) + "\n", encoding="utf-8")
-            staged_model.replace(output_path / "model.json")
         return summary
     finally:
         prepared.unpersist()
