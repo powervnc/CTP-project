@@ -70,6 +70,15 @@ services:
       timeout: 10s
       retries: 6
 
+  speed-storage:
+    build: speed_storage/
+    volumes:
+      - redis-data:/data
+    ports:
+      - 6379:6379
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli", "--raw", "incr", "ping"]
+
   # Real-time processing layer:
   #   trip_updates + static timetable -> trip_delays
   #   vehicle_positions + static timetable -> vehicle_states
@@ -80,6 +89,8 @@ services:
         condition: service_started
       broker:
         condition: service_healthy
+      speed-storage:
+        condition: service_healthy
       analythical-storage:
         condition: service_healthy
     volumes:
@@ -89,11 +100,13 @@ services:
       ETA_MODEL_URL: http://model-server:8080/model
       STALE_AFTER_S: 300  # a vehicle position reported longer ago than this counts as stale
       MOVING_MIN_KMH: 3  # slower than this counts as stopped
+ 
 
 
 volumes:
   kafka-data:  # broker
   delta-data:  # batch-storage
+  redis-data:  # speed storage
   postgres-data:  # analythical-storage
 
 networks:
